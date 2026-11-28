@@ -1,292 +1,144 @@
 # Componentes
 
-As peças da plataforma, na ordem em que o dado as atravessa. Cada componente traz o seu papel, a ficha técnica e as responsabilidades que assume.
+As peças da plataforma, na ordem em que o dado as atravessa — da coleta nas origens até os painéis e o site em produção. As camadas analíticas estão em [Arquitetura Medallion](arquiteturaMedallion.md), o percurso em [Fluxo de Dados](fluxoDados.md) e o detalhamento da camada web em [Aplicação Web e Felícia](aplicacaoWeb.md).
 
-A linha `Status` distingue o que já roda no repositório do que está decidido e ainda não implementado. As camadas que esses componentes materializam estão em [Arquitetura Medallion](arquiteturaMedallion.md); o percurso do dado, em [Fluxo de Dados](fluxoDados.md).
+## Clientes de origem (`src/inflatrack/clients/`)
 
-## Clientes de origem (Python)
-
-**Papel**: Extração — falar com cada origem e devolver o payload sem interpretá-lo.
+**Papel:** extração — conversar com cada origem externa e devolver o payload bruto ou tabular sem gravar em disco nem em banco.
 
 | Aspecto | Detalhe |
 |---|---|
-| Módulos | `src/inflatrack/<origem>.py` (`sidra`, `alphavantage`, `dolar_olinda`, `selic_sgs`, `pib`, `dieese`, `inmet`, `open_meteo`, `noaa`, Banco Mundial) |
+| Módulos | `sidra.py`, `pib.py`, `dolar_olinda.py`, `selic_sgs.py`, `alphavantage.py`, `worldbank.py`, `dieese.py`, `inmet.py`, `open_meteo.py`, `noaa.py` |
 | Bibliotecas | `httpx`, `requests` |
-| Origens | 8 provedores, 12 conjuntos de dados (o Open-Meteo só cobre os dias que o INMET ainda não publicou) |
-| Autenticação | Só Alpha Vantage (chave gratuita com cota diária) |
-| Resiliência | Timeout explícito e retry com backoff |
-| Status | Em uso |
+| Autenticação | Apenas Alpha Vantage (`ALPHAVANTAGE_API_KEY`, cota gratuita de 25 req./dia) |
+| Resiliência | Timeout explícito, validação de estrutura e exceções próprias por origem |
+| Status | **Em uso** |
 
-**Responsabilidades**:
+## Coletores Bronze e CDC (`src/inflatrack/bronze/`, `src/inflatrack/cdc/`)
 
-* Montar URL, autenticação e paginação de uma origem só
-* Traduzir o payload em `DataFrame`, sem gravar em disco nem em banco
-* Falhar com exceção própria (`SidraError`, `InmetError`, …) em payload inesperado
-* Isolar o resto do sistema do formato da origem
-
-## Ingestores (Python)
-
-**Papel**: Aterrissagem — gravar a camada Raw e materializar a Bronze.
+**Papel:** aterrissagem imutável (Raw) e materialização estruturada em Delta Lake (Bronze).
 
 | Aspecto | Detalhe |
 |---|---|
-| Módulos | `src/inflatrack/ingest_<fonte>.py` |
-| Bibliotecas | `pandas`, `pyarrow`, `deltalake` |
-| Entrada | Payload do cliente de origem |
-| Saída | `data/raw/<fonte>/` e tabelas em `data/parquet/<fonte>/`; alguns fluxos legados gravam Parquet diretamente |
-| Interface | CLI com janela (`--de`, `--ate`) e caminhos sobrescrevíveis |
-| Status | Em uso |
+| Módulos Bronze | `ipca.py`, `pib.py`, `dolar.py`, `selic.py`, `commodities.py`, `pib_internacional.py`, `salario_minimo.py`, `clima.py`, `enso.py` |
+| Módulos CDC | `cdc/transacional.py` (slot lógico `pgoutput`, pseudonimização HMAC do CNPJ), `cdc/simular_mudancas.py` |
+| Helper compartilhado | `src/inflatrack/common/bronze.py` (`gravar_resposta`, `acrescentar`, `substituir_particao`, `carregar_duckdb`) |
+| Saída | Tabelas Delta Lake em `data/parquet/<fonte>/` (`<fonte>_resposta` + tabelas extraídas) |
+| Status | **Em uso** |
 
-**Responsabilidades**:
+## Loaders (`src/inflatrack/loaders/`)
 
-* Gravar a resposta crua comprimida **antes** de qualquer transformação
-* Converter o payload em Parquet, acrescentando a data de ingestão e a procedência
-* Expor janela de tempo, para permitir backfill
-* Encerrar com código diferente de zero quando a origem falhar
-
-## Camada Raw (arquivos comprimidos)
-
-**Papel**: Aterrissagem imutável — a origem exatamente como veio.
+**Papel:** espelhar as tabelas Delta da Bronze no schema `bronze.*` do DuckDB, sem acessar a internet nem aplicar regras de negócio.
 
 | Aspecto | Detalhe |
 |---|---|
-| Formato | `.json.gz` nas APIs, `.html.gz` no DIEESE |
-| Caminho | `data/raw/<fonte>/` |
-| Compressão | gzip (~18× no SIDRA) |
-| Escrita | Uma vez, nunca reescrita |
-| Versionamento | Fora do Git |
-| Status | Em uso |
+| Módulos | `load_ipca.py`, `load_pib.py`, `load_dolar.py`, `load_selic.py`, `load_commodities.py`, `load_pib_internacional.py`, `load_salario_minimo.py`, `load_clima.py`, `load_enso.py`, `load_transacional.py` |
+| DDLs de apoio | `scripts/sql/setup_duckdb_{clima,enso,salario_minimo}.sql` (aplicados por `scripts/init_db.py` ou pelos respectivos loaders) |
+| Destino | `data/duckdb/inflatrack.duckdb` (`bronze.*`) |
+| Status | **Em uso** |
 
-**Responsabilidades**:
+## dbt (`dbt/`)
 
-* Guardar a prova do que a origem devolveu, para auditoria
-* Permitir reprocessar a Bronze sem nova chamada de rede
-* Preservar o HTML do DIEESE, cuja extração depende do layout e quebra sozinha
-* Sustentar a retenção permanente que as fontes exigem
-
-## Camada Bronze (Delta Lake sobre Parquet)
-
-**Papel**: Primeira materialização estruturada, ainda por fonte.
+**Papel:** transformação analítica da Bronze em Silver, Gold e tabela de previsão, com testes integrados.
 
 | Aspecto | Detalhe |
 |---|---|
-| Formato | Tabelas Delta Lake, cujos dados são arquivos Parquet |
-| Caminho | `data/parquet/<fonte>/` |
-| Transformação | Só parsing e tipagem — nenhuma regra de negócio |
-| Interface | Lida pelas APIs Delta/Arrow nos ingestores; espelhada em `bronze.*` no DuckDB pelos loaders, de onde o dbt a lê como *source* |
-| Volumetria | A carga E2 medida contém 9,1 mi de linhas Delta do SIDRA; os arquivos Parquet compactados ocupam dezenas de MB |
-| Status | Em uso em todas as fontes; o Parquet simples só sobra na coleta legada do salário mínimo |
-
-**Responsabilidades**:
-
-* Oferecer uma tabela estruturada por fonte, independente do formato da origem
-* Recarregar o banco analítico sem tráfego de rede
-* Isolar uma subpasta por fonte, para que esquemas diferentes não se misturem
-* Levar a procedência de cada linha até a Silver
-
-## dbt (Data Build Tool)
-
-**Papel**: Transformação de dados — modelar e tratar a camada Silver.
-
-| Aspecto | Detalhe |
-|---|---|
-| Versão | dbt-core |
-| Adapter | `dbt-duckdb` |
-| Models | `models/staging/` e `models/intermediate/` (Silver), `models/marts/` (Gold) |
-| Sources | Tabelas `bronze.*` no DuckDB (espelho do Delta) |
-| Tests | Esquema, unicidade, integridade referencial, volume e distribuição (230 testes em 2026-11-09) |
-| Docs | `dbt docs generate` (grafo de linhagem) |
-| Status | Em uso desde a E3; executado pelo Dagster (`dagster-dbt`) e por `just dbt` |
-
-**Responsabilidades**:
-
-* Limpar, tipar e deduplicar cada fonte (Silver)
-* Construir fato, dimensão e métricas (Gold)
-* Testar qualidade dentro da transformação, não como etapa separada
-* Documentar a linhagem entre camadas, em código versionado
+| Versão / Adapter | `dbt-core` + `dbt-duckdb` (`dbt_project.yml` e `profiles.yml` na raiz) |
+| Modelos | 12 `staging/` (`silver`), 9 `intermediate/` (`silver`, incluindo `int_clima__spi_mensal.py`), 12 `marts/` (`gold`), 1 `predicao/` (`gold.fct_previsao_subitem.py`); `semantic/` ainda vazia |
+| Seeds e Macros | 7 CSVs em `dbt/seeds/`; 2 macros em `dbt/macros/` (`gerar_schema_name.sql`, `colunas_clima_mensal.sql`) |
+| Testes | 30 testes singulares em `dbt/tests/` + testes de schema e integridade em `_*__models.yml` |
+| Status | **Em uso** (`just dbt`, `just dbt-test` e `dagster-dbt`) |
 
 ## DuckDB
 
-**Papel**: Banco analítico embarcado: Bronze espelhada, Silver e Gold conformadas.
+**Papel:** banco analítico embarcado único ([ADR 0002](../adr/0002-duckdb-unico.md)).
 
 | Aspecto | Detalhe |
 |---|---|
-| Deploy | Embarcado, arquivo único |
-| Caminho | `data/duckdb/inflatrack.duckdb` |
-| Estruturas | Schemas `bronze` (módulos `load_*`), `silver` e `gold` (dbt); tabelas legadas por fonte em `main` (`scripts/setup_duckdb*.sql`) |
-| Conexão | Ingestores, dbt e Dagster; o Metabase não se conecta (lê a cópia em `serie`, no PostgreSQL); notebooks são planejados |
-| Concorrência | **Um escritor por arquivo, por vez** |
-| Status | Em uso |
+| Arquivo | `data/duckdb/inflatrack.duckdb` |
+| Schemas | `bronze` (loaders), `silver` e `gold` (dbt) |
+| Concorrência | **Um escritor por vez**, serializado pelo pool `duckdb_writer` no Dagster; Metabase e site nunca abrem o arquivo |
+| Inspeção local | `just duckdb-ui` (`scripts/duckdb_ui.py`, somente leitura em `http://localhost:4213`) |
+| Status | **Em uso** |
 
-**Responsabilidades**:
+## PostgreSQL local (`migrations/0001..0007`)
 
-* Armazenar tabelas e views analíticas de fontes no mesmo arquivo
-* Permitir cruzamentos entre fontes com SQL
-* Servir como destino dos modelos dbt e, na E4, da matriz de treino
-
-## PostgreSQL
-
-**Papel**: Banco transacional — o lado com escrita de verdade.
+**Papel:** banco relacional transacional, base de preços de atacadista e vitrine de leitura do Metabase.
 
 | Aspecto | Detalhe |
 |---|---|
-| Versão | PostgreSQL 16.4 |
-| Deploy | Docker Compose (`docker-compose.yml`), limite de 2 GB |
-| Schemas | Referência do IPCA e transacional do lojista |
-| Migrations | `migrations/*.sql`, aplicadas em ordem na primeira subida |
-| UI | Adminer em `http://localhost:8080` (perfil `tools`) |
-| Status | Em uso |
-
-**Responsabilidades**:
-
-* Garantir A, C e I ao aplicar um reajuste
-* Sustentar as FKs de `produto` e `lojista` para a cesta e a localidade do IPCA
-* Guardar referências e a tabela insert-only de observações do IBGE
-* Aplicar restrições e transações no cadastro e no histórico de reajustes
-* A dimensão `classificacao_versao` preserva renomeações desde a migration `0004`; ver [ADR 0001](../arquitetura.md)
+| Versão / Deploy | PostgreSQL 16.4 (`docker-compose.yml`, limite 2 GB, `wal_level=logical`) |
+| Schemas | `public` (referência IPCA + OLTP do lojista), `serie` (cópia `UNLOGGED` da Gold para o Metabase) e `atacado` (preços de atacadista — [ADR 0004](../adr/0004-preco-produto-so-relacional.md)) |
+| Importador atacado | `src/inflatrack/atacado/importar_tabela.py` (`just atacado-importar` / `atacado_job`) |
+| UI local | Adminer (`just db-ui`, `http://localhost:8080`, perfil `tools`) |
+| Status | **Em uso** (RLS por lojista no Postgres local pendente) |
 
 ### Quando usar DuckDB vs PostgreSQL
 
 | Situação | Banco |
 |---|---|
-| Aplicar reajuste, cadastrar produto ou lojista | PostgreSQL — precisa de transação |
-| Consulta analítica cruzando fontes | DuckDB — colunar, tudo num arquivo |
-| Treino de modelo preditivo | DuckDB — o alvo e as features moram juntos |
-| Plano de execução com `BUFFERS` | PostgreSQL — o DuckDB não implementa essa opção |
-| Escrita concorrente de vários usuários | PostgreSQL — o DuckDB aceita um escritor por vez |
+| Aplicar reajuste, cadastrar produto/lojista ou importar preço de atacadista | PostgreSQL local (`public` / `atacado`) |
+| Cruzamento analítico multifonte e treino do XGBoost | DuckDB (`silver` / `gold`) |
+| Leitura do Metabase e `EXPLAIN (ANALYZE, BUFFERS)` | PostgreSQL local (`serie`) |
+| Autenticação de usuários e dados servidos ao site público | Supabase (PostgreSQL gerenciado) |
 
-## Dagster
+## Dagster (`orchestration/`)
 
-**Papel**: Orquestração orientada a ativo de dado.
+**Papel:** orquestração orientada a ativos de dados, partições, *retry* e frescura.
 
 | Aspecto | Detalhe |
 |---|---|
-| Deploy | Local (`just orquestrador`, que roda `dagster dev`) |
-| Código | `orchestration/` — um asset por etapa, chamando `src/inflatrack/` |
-| Integração | `dagster-dbt`: cada modelo e teste do dbt é um ativo ou *asset check* do grafo |
-| Partições | Mensais no IPCA/INPC, acompanhando a divulgação do IBGE |
-| Confiabilidade | Retry por asset e backfill por partição |
+| Deploy local | `just orquestrador` (`http://localhost:3002`, histórico em `.dagster/`) |
+| Jobs e Schedules | 16 jobs (incluindo `popular_banco_job`, `analitico_job`, `dashboard_job` e `predicao_job`) e 14 agendamentos (4 ativos por padrão) |
+| Qualidade | 12 *asset checks* de frescura/volume (`orchestration/assets/checks.py`) + checks automáticos do `dagster-dbt` |
 | Concorrência | Pool `duckdb_writer` com limite 1 |
-| Status | Em uso: ingestores, dbt, cópia para `serie` e checks de frescura |
+| Status | **Em uso** |
 
-**Responsabilidades**:
+## Predição e Notebooks (`src/inflatrack/predicao/`, `notebooks/`)
 
-* Executar os assets de ingestão implementados num grafo de dependência
-* Repetir o que falhou sem reprocessar o que já passou
-* Rodar backfill de janela histórica, por partição
-* Expor o estado de execução dos assets e os checks de frescura e volume de cada fonte
-
-## Jupyter Notebooks
-
-**Papel**: Experimentação — testar e visualizar as modelagens.
+**Papel:** avaliação *walk-forward* dos modelos candidatos e geração mensal das previsões por praça e subitem.
 
 | Aspecto | Detalhe |
 |---|---|
-| Linguagem | Python 3.12 |
-| Entrada | Tabelas da Gold no DuckDB |
-| Bibliotecas | `pandas`, `duckdb`, `scikit-learn` |
-| Conexão | DuckDB em modo leitura |
-| Status | Planejado |
+| Módulos | `serie.py`, `modelos.py`, `walk_forward.py`, `escolha.py`, `aplicacao.py`, `exportar_graficos.py` |
+| Notebooks | `notebooks/avaliacao_modelos.ipynb` e `notebooks/avaliacao_todas_pracas.ipynb` (`just modelo-notebook`) |
+| Modelo em produção | **XGBoost único** sem clima, rodando via `dbt/models/predicao/fct_previsao_subitem.py` (`just previsao` / `predicao_job`) |
+| Rastreamento | Gráficos e tabelas versionados em `docs/assets/e4/` e `docs/evidencias/e4/` (MLflow não foi adotado) |
+| Status | **Em uso** |
 
-**Responsabilidades**:
+## ETL Reverso (`src/inflatrack/reverse_etl/`)
 
-* Explorar a matriz de treino e a relação entre features e IPCA
-* Treinar e comparar modelos candidatos
-* Registrar cada execução no MLflow
-* Documentar a escolha do modelo com evidência
+**Papel:** distribuir os resultados prontos da Gold para os consumidores sem expor o arquivo DuckDB.
 
-## MLflow
+| Módulo | Destino | Consumidor |
+|---|---|---|
+| `exportar_serie.py` | Schema `serie` (`UNLOGGED`) do Postgres local | Metabase (`serie_postgres` / `dashboard_serie_postgres`) |
+| `publicar_site.py` + `dashboard_site.py` | 6 tabelas no **Supabase** (transação única, com trava anti-preço do ADR 0004) | Backend FastAPI, site Next.js e Felícia (`site_supabase` / `just publicar-site`) |
 
-**Papel**: Rastreamento de experimentos de aprendizado de máquina.
+## Metabase (BI interno)
 
-| Aspecto | Detalhe |
-|---|---|
-| Deploy | Local (`mlflow ui`) |
-| Backend | Arquivo local |
-| Registra | Parâmetros, métricas, artefatos e versão do modelo |
-| Integração | Chamado dos notebooks |
-| Status | Planejado |
-
-**Responsabilidades**:
-
-* Guardar parâmetros e métricas de cada treino
-* Permitir comparar execuções sem planilha à parte
-* Versionar o modelo escolhido
-* Ligar o resultado à janela de dado que o gerou
-
-## Metabase
-
-**Papel**: Painel analítico — a resposta ao lojista.
+**Papel:** painéis internos de gestão e validação do clima.
 
 | Aspecto | Detalhe |
 |---|---|
-| Deploy | Docker Compose, perfil `bi` (`metabase` + `metabase-db`) |
-| Entrada | Schema `serie` do PostgreSQL (cópia da Gold, ativo `serie_postgres`), em leitura, com o usuário `metabase_painel` |
-| Escopo | As 5 perguntas de gestão declaradas na E1 (7 perguntas no painel) |
-| Versionamento | Perguntas em `scripts/sql/metabase/*.sql` e `painel.toml`; `just metabase-painel` recria o painel |
-| Status | Em uso (E3); isolamento por lojista (RLS) é da E4 |
+| Deploy | Docker Compose, perfil `bi` (`metabase` + `metabase-db`, porta `3001`) |
+| Entrada | Exclusivamente schema `serie` do Postgres local via usuário somente-leitura `metabase_painel` |
+| Versionamento | `scripts/sql/metabase/` (`painel.toml` com 7 perguntas + `painel_clima.toml` com 7 perguntas), recriados por `just metabase-painel` / `just painel-up` |
+| Status | **Em uso** |
 
-**Responsabilidades**:
+## Aplicação Web e Assistente Felícia (`web/`)
 
-* Responder às perguntas declaradas, e não exibir os gráficos disponíveis
-* Ler a cópia em `serie`, para não disputar o escritor do DuckDB
-* Manter o painel no Git, porque o Metabase gratuito não exporta perguntas
-* Mostrar o reajuste sugerido e o dado que o sustenta (a recomendação é da E4)
+**Papel:** interface pública para o lojista consultar inflação, simular reajustes com a previsão do XGBoost e conversar com a assistente **Felícia**.
 
-## MkDocs Material
+| Peça | Caminho / Tecnologia | Hospedagem | Status |
+|---|---|---|---|
+| **Frontend** | `web/frontend/` (Next.js 16.4, React 19, Tailwind v4, Recharts, `proxy.ts`, rewrite `/api/*`) | Vercel ([inflatrack.vercel.app](https://inflatrack.vercel.app/)) | **Em produção** |
+| **Backend API** | `web/backend/` (FastAPI, SQLAlchemy, `psycopg` 3, `httpx`, migrations Supabase `001`–`004`) | Vercel (Python serverless) | **Em produção** |
+| **Assistente Felícia** | `web/backend/chat.py` + `web/frontend/app/felicia-chat.tsx` (chamada direta ao proxy LiteLLM `gpt-5.4-mini`, 3 ferramentas, histórico no navegador) | Via Backend API + Proxy LiteLLM | **Em produção** |
+| **Banco e Auth Web** | Supabase (Auth + Postgres com `public.users` e 6 tabelas publicadas) | Supabase Cloud | **Em produção** |
 
-**Papel**: Documentação do projeto.
+## Documentação e Automação
 
-| Aspecto | Detalhe |
-|---|---|
-| Tema | Material for MkDocs |
-| Configuração | `mkdocs.yml` |
-| Build | `just docs-build` (`mkdocs build --strict`) |
-| Servidor local | `just docs` |
-| Publicação | GitHub Pages (`.github/workflows/docs.yml`) |
-| Status | Em uso |
-
-**Responsabilidades**:
-
-* Publicar arquitetura, fontes, pipelines e dicionário de dados
-* Falhar a build em link quebrado (`--strict`)
-* Guardar os ADRs junto do código que eles decidem
-* Registrar o uso de IA em `AI-USAGE.md`
-
-## just + uv
-
-**Papel**: Automação e ambiente reprodutível.
-
-| Aspecto | Detalhe |
-|---|---|
-| Receitas | `justfile` (`just --list` é a lista viva) |
-| Ambiente | `uv`, a partir de `pyproject.toml` |
-| Python | 3.12 |
-| Qualidade | `just check` = `ruff format` + `ruff check` + `pytest` |
-| Status | Em uso |
-
-**Responsabilidades**:
-
-* Dar um comando canônico para cada etapa do pipeline
-* Fixar as versões das dependências entre as máquinas da Squad
-* Rodar o gate de qualidade antes de dizer "pronto"
-* Subir e derrubar o ambiente (`up`, `down`, `reset`)
-
-## Configuração
-
-**Papel**: Parametrização por ambiente, sem segredo no repositório.
-
-| Aspecto | Detalhe |
-|---|---|
-| Arquivo | `.env`, carregado pelo `just` e pelo `python-dotenv` |
-| Banco | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` |
-| Interface | `ADMINER_PORT` (`8080`) |
-| Chaves de API | Só onde a origem exige (hoje, a Alpha Vantage) |
-| Status | Em uso |
-
-**Responsabilidades**:
-
-* Manter credencial fora do controle de versão
-* Permitir que cada integrante rode com porta e host próprios
-* Dar valor padrão a tudo que não é segredo
-* Ser a única fonte de configuração dos ingestores e do Compose
+- **MkDocs Material (`mkdocs.yml`, `docs/`):** site estático publicado no GitHub Pages via `.github/workflows/docs.yml`, validado por `just docs-build` (`mkdocs build --strict`).
+- **`just` + `uv` + `ruff` + `pytest`:** automação (`justfile`), lockfile reproduzível (`uv.lock`) e gate de qualidade (`just check`).
+- **Configuração (`.env`):** credenciais e URLs fora do Git (`.env.example`, `web/backend/.env.example`, `web/frontend/.env.example`).
