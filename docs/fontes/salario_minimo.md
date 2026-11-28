@@ -39,6 +39,9 @@ O DIEESE calcula mensalmente o **salário mínimo necessário** tomando como ref
 
 ## 2. Conjunto de Dados / Armazenamento
 
+!!! note "Estado atual (pós-E3)"
+    A tabela abaixo preserva a caracterização original da E1. Desde a E3, o módulo `src/inflatrack/bronze/salario_minimo.py` grava em **Delta Lake** (`data/parquet/salario_minimo/`: `salario_minimo_resposta` e `salario_minimo_mes`), o loader popula `bronze.salario_minimo_mes` no DuckDB e o dbt gera `silver.int_salario_minimo__mensal` e **`gold.fct_salario_minimo_mensal`** (copiada para `serie`, exibida no Metabase e publicada no site). Os arquivos legados em `data/raw/dieese/` e `data/parquet/dieese/` seguem mantidos apenas por compatibilidade com a tabela E1.
+
 | Atributo | Resposta |
 | :--- | :--- |
 | **Conjunto de dados** | Série Histórica do Salário Mínimo Nominal e Necessário (Raw / Silver) |

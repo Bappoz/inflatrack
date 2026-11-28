@@ -26,7 +26,23 @@ Três decisões moldam o esquema:
 
 Uma dimensão e um fato, sem dimensão de calendário: a data é atributo da própria cotação. Não há localidade — os preços são internacionais, em dólar.
 
-## Entidades
+## Silver no dbt (pipeline atual)
+
+Desde a E3, as consultas e o modelo preditivo leem as camadas do dbt sobre `bronze.commodities_cotacao` e o seed `silver.seed_commodity_catalogo`:
+
+| Modelo / Seed | Camada | Uma linha representa |
+|---|---|---|
+| `silver.seed_commodity_catalogo` | Seed | Os 9 símbolos (`WTI`, `BRENT`, `NATURAL_GAS`, `WHEAT`, `CORN`, `COTTON`, `SUGAR`, `COFFEE`, `ALL_COMMODITIES`) com nome, categoria, frequência e unidade |
+| `silver.stg_commodities__cotacao` | Staging | Cotação limpa e tipada por `(symbol, data_referencia)` a partir de `bronze.commodities_cotacao` |
+| `silver.int_commodities__mensal` | Intermediate | Uma linha por **(commodity × mês)** (`mes_referencia = YYYY-MM-01`), sem buracos: `mes_fechado`, `dias_observados`, `media`, `fechamento`, `desvio_intramensal`, `var_mensal_pct`, `var_12m_pct`, `mm3`, `desvio_movel_12m_pct`, `z_score_var_mensal` e `alta_forte` (`z_score >= 2`) |
+
+> Commodities hoje param na camada Silver (`silver.int_commodities__mensal`) e ainda não têm fato própria na Gold.
+
+## Esquema legado (E1 — descontinuado)
+
+As seções abaixo preservam o histórico da modelagem da Entrega 1 (`main.commodity`, `main.commodity_cotacao`, `vw_features_daily`, `vw_features_monthly`), substituída na E3 pela trilha Delta + dbt acima.
+
+## Entidades (legado E1)
 
 ### commodity
 
@@ -200,6 +216,6 @@ order by d.data_referencia desc;
 ## Referências
 
 - [Documentação de Commodities da Alpha Vantage](https://www.alphavantage.co/documentation/#commodities)
-- Esquema: `scripts/setup_duckdb.sql`
+- Modelos dbt atuais: `dbt/seeds/seed_commodity_catalogo.csv`, `dbt/models/staging/commodities/` e `dbt/models/intermediate/int_commodities__mensal.sql`
 - Caracterização da origem: [Commodities e Energia](../fontes/commodities.md)
 - Decisão do banco: [ADR 0002 — DuckDB único](../adr/0002-duckdb-unico.md)

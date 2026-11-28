@@ -61,6 +61,9 @@ O campo **grupo** existe porque as três famílias **não se somam entre si**: `
 
 ## 2. Conjunto de Dados / Armazenamento
 
+!!! note "Estado atual (pós-E3)"
+    A tabela abaixo preserva a caracterização original da E1. Desde a E3, a coleta (`src/inflatrack/bronze/pib.py`) grava diretamente em **Delta Lake** (`data/parquet/pib/`: `pib_resposta` e `pib_valor`, sem `.json.gz`), o loader espelha `bronze.pib_valor` no DuckDB e o dbt gera `silver.stg_pib__valor` e `silver.int_pib__mensal` (com blocos `[painel]` e `[modelo]`, sem vazamento futuro).
+
 | Atributo | Resposta |
 | :--- | :--- |
 | **Conjunto de dados** | Contas Nacionais Trimestrais — PIB e setores (Raw / Silver / Gold) |

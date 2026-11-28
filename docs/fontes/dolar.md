@@ -13,7 +13,7 @@ A série é obtida diretamente do serviço OData Olinda (`olinda.bcb.gov.br/olin
 !!! abstract "Decisão Arquitetural (ADR)"
     Abandonamos o uso do SGS para o Dólar (que entregava apenas uma média genérica) e migramos para a API **Olinda**. A API Olinda entrega as colunas de "Compra" e "Venda" separadas. Isso é vital, pois o repasse de inflação que atinge o lojista importador de matérias-primas está diretamente atrelado ao Dólar de *Venda*.
 
-Essa troca de API não tem ADR próprio ainda; o [ADR 0003](../adr/0003-bcb-macro.md) cobre a outra decisão que molda esta fonte — manter uma linha por dia civil com *forward fill* e marcar as linhas preenchidas com `observado = false`. O cliente ([dolar_olinda.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/dolar_olinda.py)) recebe a janela e o ingestor ([ingest_dolar.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/ingest_dolar.py)) recua 10 dias além do início pedido para garantir uma cotação anterior disponível para o preenchimento do calendário.
+Essa troca de API não tem ADR próprio ainda; o [ADR 0003](../adr/0003-bcb-macro.md) documenta a proposta original de calendário civil (na trilha atual pós-E3, a Silver agrega os dias úteis publicados ao grão mensal em `silver.int_macroeconomia__mensal` e `gold.fct_macroeconomia_mensal`). O cliente está em [clients/dolar_olinda.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/clients/dolar_olinda.py), a coleta Delta em [bronze/dolar.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/bronze/dolar.py) e a carga no DuckDB em [loaders/load_dolar.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/loaders/load_dolar.py).
 
 ---
 
@@ -39,6 +39,9 @@ Essa troca de API não tem ADR próprio ainda; o [ADR 0003](../adr/0003-bcb-macr
 ---
 
 ## 2. Conjunto de Dados / Armazenamento
+
+!!! note "Estado atual (pós-E3)"
+    A tabela abaixo registra a caracterização original da E1. Desde a E3, não há mais `.json.gz` em `data/raw/bcb/` nem `dolar_cotacao` com `ffill`: a coleta grava **Delta Lake** em `data/parquet/dolar/` (`resposta/` e `boletim/`), espelhada em `bronze.dolar_boletim`, transformada pelo dbt em `silver.stg_dolar__cotacao_diaria`, `silver.int_macroeconomia__mensal` e `gold.fct_macroeconomia_mensal` (copiada para `serie`).
 
 | Atributo | Resposta |
 | :--- | :--- |

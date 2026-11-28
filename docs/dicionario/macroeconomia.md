@@ -2,20 +2,20 @@
 
 ## Contexto
 
-Tabelas que recebem as duas séries diárias do Banco Central: a cotação do dólar comercial (PTAX, API Olinda) e a taxa Selic efetiva (série 11 do SGS). As cargas vêm de `src/inflatrack/bronze/dolar.py` e `src/inflatrack/bronze/selic.py`, refletidas no DuckDB via `src/inflatrack/loaders/load_dolar.py` e `src/inflatrack/loaders/load_selic.py` — ver [ADR 0003](../adr/0003-bcb-macro.md).
+Modelagem das duas séries diárias do Banco Central do Brasil: cotação do **Dólar Comercial (PTAX)** pela API Olinda (`CotacaoDolarPeriodo`) e **Taxa SELIC efetiva diária** (série 11 do SGS).
 
-Ficam no `data/duckdb/inflatrack.duckdb`, o mesmo arquivo das commodities e dos dois PIBs ([ADR 0002](../adr/0002-duckdb-unico.md)). Diferente da modelagem relacional transacional, que fragmenta o dado em tabelas normalizadas, a modelagem colunar aqui mantém tabelas largas e contínuas, otimizadas para ler milhares de dias de série temporal de uma vez.
+Desde a Entrega 3, ambas seguem integralmente o pipeline Medallion no arquivo único `data/duckdb/inflatrack.duckdb` ([ADR 0002](../adr/0002-duckdb-unico.md)):
 
-Duas decisões moldam o esquema, e são as mesmas nas duas tabelas:
-
-- **Ingestão e carga no mesmo passo.** Ao contrário das commodities e dos PIBs, estas duas fontes não têm camada Parquet: `ingest_dolar` e `ingest_selic` gravam o JSON bruto e escrevem direto no DuckDB. A série é pequena e a transformação é uma só (preencher o calendário), então uma camada intermediária não pagaria o próprio custo.
-- **O calendário é civil, não bancário.** As duas origens publicam só em dia útil. A ingestão reindexa a série no calendário completo (`pd.date_range(..., freq="D")`) e repete o último valor conhecido (`ffill`), para que um `join` com uma venda de sábado não perca a linha. `observado` é o que distingue o valor publicado do valor esticado — sem ela, o preenchimento seria indistinguível do dado real.
+1. **Coleta e Bronze Delta:** `src/inflatrack/bronze/dolar.py` e `src/inflatrack/bronze/selic.py` gravam payload bruto + tabelas extraídas em `data/parquet/dolar/` e `data/parquet/selic/`.
+2. **Carga DuckDB (`bronze.*`):** `src/inflatrack/loaders/load_dolar.py` e `src/inflatrack/loaders/load_selic.py` espelham o Delta em `bronze.dolar_boletim` e `bronze.selic_taxa`.
+3. **Silver (`dbt`):** `silver.stg_dolar__cotacao_diaria`, `silver.stg_selic__taxa_diaria` e `silver.int_macroeconomia__mensal` agregam os dias úteis publicados ao grão mensal (`mes_referencia = YYYY-MM-01`).
+4. **Gold (`dbt` → `serie`):** `gold.fct_macroeconomia_mensal` cruza câmbio, juros e IPCA de 12 meses do Brasil (calculando o juro real de 12 meses) e é copiada para `serie.fct_macroeconomia_mensal` no PostgreSQL local.
 
 !!! info "Sem dado pessoal"
     Cotação de referência e taxa de juros oficiais, ambas agregados nacionais. Nenhuma pessoa é identificável.
 
-!!! warning "Metade das linhas não é dado publicado"
-    Com fins de semana e feriados bancários, cerca de 30% a 35% das linhas de cada tabela têm `observado = false`: são repetições do último dia útil. Qualquer média, desvio ou contagem que não filtre por `observado = true` sobrepesa segundas-feiras e véspera de feriado. Para estatística da série, filtre; para `join` com evento diário (venda, reajuste), não filtre — é justamente para isso que a linha existe.
+!!! note "Relação com o ADR 0003 (calendário civil)"
+    Na Entrega 1, os carregadores legados (`ingest_dolar.py` e `ingest_selic.py`, hoje removidos) geravam as tabelas `dolar_cotacao` e `selic_taxa` com calendário civil preenchido via `ffill()` e coluna `observado`. Na trilha atual (E3/E4), a Bronze guarda apenas os dias úteis publicados e a Silver agrega diretamente para o grão mensal, contando `dias_uteis_dolar` e `dias_uteis_selic` — ver [ADR 0003](../adr/0003-bcb-macro.md#estado-de-implementacao).
 
 ## Modelo Conceitual
 
@@ -23,120 +23,49 @@ Duas decisões moldam o esquema, e são as mesmas nas duas tabelas:
 --8<-- "docs/assets/diagramas/esquema-macroeconomia.svg"
 </div>
 
-Duas tabelas independentes, sem dimensão e sem FK entre si. A relação é temporal: ambas são indexadas pelo mesmo calendário civil e se cruzam por `data_referencia`, o que também as liga a `commodity_cotacao` (ver [Commodities](commodities.md)).
+## Camadas atuais (Bronze → Silver → Gold)
 
-## Entidades
-
-### dolar_cotacao
-
-Cotação oficial diária (PTAX) do dólar comercial americano. Uma linha por dia civil do período carregado.
-
-| Campo | Tipo | Chave | Descrição |
+| Camada | Tabela / Modelo | Caminho / Schema | Papel |
 |---|---|---|---|
-| `data_referencia` | DATE | PK | Data de referência. Fim de semana e feriado recebem a última cotação útil conhecida |
-| `cotacao_compra` | DOUBLE | | Preço pago pelo banco na compra de dólares, em reais. `NOT NULL` |
-| `cotacao_venda` | DOUBLE | | Preço cobrado pelo banco na venda de dólares, em reais. `NOT NULL` — é a coluna usada para converter preço internacional em real |
-| `observado` | BOOLEAN | | `true` quando houve boletim publicado para a data; `false` quando o valor foi repetido do dia útil anterior |
+| **Raw (Delta)** | `dolar_resposta`, `selic_resposta` | `data/parquet/{dolar,selic}/resposta/` | Payloads JSON originais indexados por SHA-256 |
+| **Bronze (Delta)** | `dolar_boletim`, `selic_taxa_dia` | `data/parquet/{dolar,selic}/{boletim,taxa_dia}/` | Boletins intradiários do PTAX e taxas diárias da Selic tipadas, particionados por ano |
+| **Bronze (DuckDB)** | `bronze.dolar_boletim`, `bronze.selic_taxa` | `inflatrack.duckdb` | Espelhamento incremental do Delta Lake |
+| **Silver (Staging)** | `silver.stg_dolar__cotacao_diaria`, `silver.stg_selic__taxa_diaria` | `dbt/models/staging/{dolar,selic}/` | Deduplicação do último boletim útil do dia (Dólar) e padronização de tipos (`DECIMAL(18,6)`) |
+| **Silver (Intermediate)** | `silver.int_macroeconomia__mensal` | `dbt/models/intermediate/` | Grão mensal (`mes_referencia = YYYY-MM-01`): médias mensais, fechamento, variações, médias móveis (3m, 6m, 12m), volatilidade e contagem de `dias_uteis_*` |
+| **Gold** | `gold.fct_macroeconomia_mensal` | `dbt/models/marts/macro/` | Fato mensal cruzando Dólar, Selic acumulada/anualizada, IPCA 12m Brasil e juro real 12m; copiada para `serie.fct_macroeconomia_mensal` |
 
-Chave primária `data_referencia`, com UPSERT nas três colunas. É ela que torna a carga idempotente e, mais que isso, **corrigível**: rodar a carga antes do fechamento do câmbio grava o último boletim disponível com `observado = true`, e a rodada seguinte substitui o valor pelo de fechamento.
+### `gold.fct_macroeconomia_mensal`
 
-O intervalo carregado vem dos argumentos `--de` (padrão `2020-01-01`) e `--ate` (padrão: hoje). A busca na origem recua 10 dias além de `--de`, para que exista valor anterior com que preencher o início do período.
+Uma linha por mês (`mes_referencia = YYYY-MM-01`), do primeiro ao último mês com Dólar ou Selic, ligada à `gold.dim_calendario`.
 
-!!! note "A origem devolve vários boletins por dia"
-    O recurso `CotacaoDolarPeriodo` publica abertura, boletins intermediários e fechamento. `transformar` ordena por `dataHoraCotacao` e mantém o **último** de cada dia — sem essa deduplicação a tabela ganharia linhas conflitantes para a mesma data. A hora do boletim não é preservada: só a data entra no banco.
+| Campo | Descrição |
+|---|---|
+| `mes_referencia` | Primeiro dia do mês (`DATE`, PK / FK `dim_calendario`) |
+| `dolar_*` | Média mensal, fechamento, variação mensal e médias móveis do Dólar PTAX de venda |
+| `selic_acumulada_12m_pct` | Produto composto das 12 taxas Selic mensais acumuladas (nulo nos primeiros 11 meses) |
+| `ipca_12m_pct` | IPCA acumulado em 12 meses, índice geral, Brasil (`gold.fct_inflacao_mensal`) |
+| `juro_real_12m_pct` | `(1 + Selic 12m) / (1 + IPCA 12m) - 1`, em % |
 
-### selic_taxa
+!!! danger "A série 11 do SGS é taxa efetiva ao dia"
+    `taxa_dia_pct` representa o percentual efetivo de um dia útil (ordem de grandeza `0,05%`), e **não** a taxa anualizada nem a meta do Copom (série 432). A anualização e o acumulado em 12 meses são feitos por **composição**, nunca por multiplicação linear.
 
-Taxa básica de juros **efetiva diária** apurada pelo Banco Central (série 11 do SGS). Uma linha por dia civil do período carregado.
-
-| Campo | Tipo | Chave | Descrição |
-|---|---|---|---|
-| `data_referencia` | DATE | PK | Data de referência. Fim de semana e feriado recebem o último valor útil conhecido |
-| `taxa_dia_pct` | DOUBLE | | Taxa Selic efetiva da série 11, em **percentual ao dia** (ordem de grandeza: `0,05`). `NOT NULL` |
-| `observado` | BOOLEAN | | `true` quando a taxa foi publicada para a data; `false` quando foi repetida do dia útil anterior |
-
-Chave primária `data_referencia`, com UPSERT — mesma mecânica do dólar, e pelo mesmo motivo: o SGS publica a taxa de um dia útil só no dia útil seguinte, então o dia mais recente nasce `observado = false` e é corrigido na rodada seguinte.
-
-!!! danger "A taxa é ao dia, e anualizar é composição"
-    `taxa_dia_pct` não é a Selic de que se fala no noticiário. Para chegar à taxa anual equivalente é preciso compor sobre os dias úteis do ano — `(1 + taxa_dia_pct/100) ^ 252 - 1` — e não multiplicar por 252 nem por 365. A conversão **não** é feita na ingestão, e o número de dias úteis é 252 por convenção do mercado, não por contagem do calendário carregado.
-
-    Esta é a Selic **efetiva**, não a **meta** definida pelo Copom. Quem precisar da meta tem de coletar a série 432 do SGS, que não é ingerida hoje.
-
-## Views
-
-Nenhuma. Ao contrário das commodities (`vw_features_daily`) e do PIB (`vw_features_pib_trimestral`), estas duas séries já estão em formato largo, com uma linha por dia e o calendário completo: não há o que pivotar nem lacuna a cobrir. O cruzamento entre elas e com as demais fontes é um `join` direto por `data_referencia`.
-
-## Camada Bronze em Delta Lake
-
-A partir da Entrega 2 e consolidado na Entrega 3, a frente de macroeconomia adota armazenamento aberto em **Delta Lake sobre Parquet**, eliminando a necessidade de arquivos `.json.gz` avulsos e preservando o histórico integral:
-
-| Tabela | Caminho | Formato | Papel na Plataforma |
-|---|---|---|---|
-| `dolar_resposta` | `data/parquet/dolar/resposta/` | Parquet + Delta | Payload OData integral imutável, indexado por SHA-256 |
-| `dolar_boletim` | `data/parquet/dolar/boletim/` | Parquet + Delta | Todos os boletins intradiários tipados, particionado por ano |
-| `selic_resposta` | `data/parquet/selic/resposta/` | Parquet + Delta | Resposta JSON da API SGS imutável, indexada por SHA-256 |
-| `selic_taxa_dia` | `data/parquet/selic/taxa_dia/` | Parquet + Delta | Taxas efetivas em dias úteis tipadas, particionado por ano |
-| `bronze.dolar_boletim` | `data/duckdb/inflatrack.duckdb` | DuckDB (Bronze) | Espelhamento direto do Delta Lake `dolar_boletim` |
-| `bronze.selic_taxa` | `data/duckdb/inflatrack.duckdb` | DuckDB (Bronze) | Espelhamento direto do Delta Lake `selic_taxa_dia` |
-| `silver.int_macroeconomia__mensal` | `data/duckdb/inflatrack.duckdb` | DuckDB (Silver dbt) | Agregação mensal, médias móveis (3m, 6m, 12m) e volatilidade |
-
-!!! note "Sem histórico anterior ao início da série"
-    Se `--de` for anterior à primeira observação disponível na origem, não existe valor com que preencher o começo do período. As ingestões abortam com erro explícito em vez de gravar tabelas com lacunas inconsistentes.
-
-## Exemplos de Uso
+## Exemplos de Uso (Gold)
 
 ```sql
--- Dólar e Selic lado a lado, só nos dias em que as duas foram publicadas.
-select d.data_referencia, d.cotacao_venda, s.taxa_dia_pct
-from dolar_cotacao d
-join selic_taxa s using (data_referencia)
-where d.observado and s.observado
-  and d.data_referencia >= date '2026-01-01'
-order by d.data_referencia desc;
-
--- Selic efetiva anualizada, a leitura que faz sentido para o lojista.
--- A composição é sobre 252 dias úteis, por convenção; multiplicar daria número errado.
-select data_referencia,
-       taxa_dia_pct,
-       100.0 * (pow(1 + taxa_dia_pct / 100.0, 252) - 1) as taxa_anual_equivalente_pct
-from selic_taxa
-where observado
-order by data_referencia desc
-limit 5;
-
--- Variação do dólar em 12 meses. O filtro por observado evita comparar
--- um dia publicado com um sábado preenchido.
-select data_referencia,
-       cotacao_venda,
-       100.0 * (cotacao_venda / lag(cotacao_venda, 252) over (order by data_referencia) - 1)
-         as var_anual_pct
-from dolar_cotacao
-where observado
-order by data_referencia desc
-limit 12;
-
--- Quanto da tabela é dado publicado e quanto é preenchimento de calendário.
-select observado, count(*) as dias,
-       round(100.0 * count(*) / sum(count(*)) over (), 1) as pct
-from dolar_cotacao
-group by observado;
-
--- Cruzamento entre fontes — o motivo do DuckDB único (ADR 0002).
--- Custo do café importado em real: preço internacional x câmbio do dia.
--- Sem o preenchimento de calendário do dólar, o dia 1 do mês cairia fora nos fins de semana.
-select c.data_referencia, c.preco as cafe_cents_lb, d.cotacao_venda,
-       c.preco / 100.0 * 2.20462 * d.cotacao_venda as cafe_brl_kg
-from commodity_cotacao c
-join dolar_cotacao d using (data_referencia)
-where c.symbol = 'COFFEE'
-order by c.data_referencia desc
-limit 12;
+-- Câmbio, Selic 12m, IPCA 12m e juro real nos últimos 12 meses no DuckDB
+SELECT mes_referencia,
+       selic_acumulada_12m_pct,
+       ipca_12m_pct,
+       juro_real_12m_pct
+FROM gold.fct_macroeconomia_mensal
+ORDER BY mes_referencia DESC
+LIMIT 12;
 ```
 
 ## Referências
 
 - [API Olinda/PTAX — cotações de moedas](https://dadosabertos.bcb.gov.br/dataset/taxas-de-cambio-todos-os-boletins-diarios)
 - [Sistema Gerenciador de Séries Temporais (SGS) — série 11](https://www3.bcb.gov.br/sgspub/localizarseries/localizarSeries.do?method=prepararTelaLocalizarSeries)
-- Modelos dbt: `dbt/models/staging/dolar/`, `dbt/models/staging/selic/` e `dbt/models/intermediate/int_macroeconomia__mensal.sql`
+- Modelos dbt: `dbt/models/staging/dolar/`, `dbt/models/staging/selic/`, `dbt/models/intermediate/int_macroeconomia__mensal.sql` e `dbt/models/marts/macro/fct_macroeconomia_mensal.sql`
 - Caracterização das origens: [Dólar Comercial (BCB/Olinda)](../fontes/dolar.md) e [Taxa SELIC (BCB/SGS)](../fontes/selic.md)
 - Decisões: [ADR 0002 — DuckDB único](../adr/0002-duckdb-unico.md) e [ADR 0003 — Séries macro diárias](../adr/0003-bcb-macro.md)

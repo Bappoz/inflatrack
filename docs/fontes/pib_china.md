@@ -36,6 +36,9 @@ Todas as séries são obtidas diretamente da API do Banco Mundial (`api.worldban
 
 ## 2. Conjunto de Dados / Armazenamento
 
+!!! note "Estado atual (pós-E3)"
+    A tabela abaixo preserva a caracterização original da E1. Desde a E3, China (`CHN`), EUA (`USA`) e Rússia (`RUS`) compartilham o pipeline unificado `clients/worldbank.py` → `bronze/pib_internacional.py` (Delta em `data/parquet/pib_china/`) → `bronze.pib_internacional_indicador` → `silver.stg_pib_internacional__indicador` → **`gold.fct_pib_internacional_anual`**.
+
 | Atributo | Resposta |
 | :--- | :--- |
 | **Conjunto de dados** | Indicadores Macroeconômicos Externos – PIB da China |

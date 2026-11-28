@@ -26,7 +26,23 @@ Três decisões moldam o esquema:
 
 Uma dimensão e um fato, sem dimensão de localidade: a tabela 1846 só publica o nível Brasil (N1). Não há recorte por praça, diferente do IPCA.
 
-## Entidades
+## Silver no dbt (pipeline atual)
+
+Desde a E3, o pipeline atual lê `bronze.pib_valor` (espelho do Delta em `data/parquet/pib/`) e o catálogo `silver.seed_pib_setor_catalogo` no dbt:
+
+| Modelo / Seed | Camada | Uma linha representa |
+|---|---|---|
+| `silver.seed_pib_setor_catalogo` | Seed | Os 23 setores da classificação `c11255` com `grupo` (`atividade`, `demanda`, `agregado`) e flag `nucleo` |
+| `silver.stg_pib__valor` | Staging | Última revisão publicada de cada `(codigo_setor, trimestre)` com valores numéricos limpos |
+| `silver.int_pib__mensal` | Intermediate | Uma linha por **(setor × mês)** (`mes_referencia = YYYY-MM-01`) com dois blocos: **`[painel]`** (o trimestre a que o mês pertence, `var_anual_pct`, `participacao_pib_pct`) e **`[modelo]`** (`trimestre_ultimo_divulgado` e defasagens, considerando que o IBGE divulga ~2 meses após o fim do trimestre — sem vazamento futuro, validado por `assert_pib_sem_vazamento_futuro.sql`) |
+
+> O PIB brasileiro hoje vai até a Silver (`silver.int_pib__mensal`), ainda sem tabela fato própria na Gold.
+
+## Esquema legado (E1 — descontinuado)
+
+As seções abaixo preservam a documentação histórica das tabelas e views da E1 (`pib_setor`, `vw_pib_setor_trimestral`, `vw_pib_nucleo`, `vw_features_pib_trimestral`), removidas com a adoção do dbt.
+
+## Entidades (legado E1)
 
 ### pib_setor
 
@@ -224,5 +240,6 @@ limit 8;
 
 - [Tabela 1846 no SIDRA](https://sidra.ibge.gov.br/tabela/1846)
 - [Contas Nacionais Trimestrais — IBGE](https://www.ibge.gov.br/estatisticas/economicas/contas-nacionais/9300-contas-nacionais-trimestrais.html)
+- Modelos dbt atuais: `dbt/seeds/seed_pib_setor_catalogo.csv`, `dbt/models/staging/pib/` e `dbt/models/intermediate/int_pib__mensal.sql`
 - Caracterização da origem: [PIB e Setores (SIDRA 1846)](../fontes/pib.md)
 - Decisão do banco: [ADR 0002 — DuckDB único](../adr/0002-duckdb-unico.md)
