@@ -55,8 +55,10 @@ sources:
 
 O `asset_key` é o nome do ativo do seu loader em `orchestration/assets/<fonte>.py` (ex.:
 `pib_duckdb`, `clima_duckdb`, `salario_minimo_duckdb`). Com ele, o Dagster roda o seu modelo
-depois do loader. Não é preciso escrever Python (a exceção é `int_clima__spi_mensal.py`, porque o SPI-3 precisa
-da distribuição gama do SciPy, que o SQL do DuckDB não tem): todo modelo novo aparece sozinho no Dagster
+depois do loader. A maioria dos modelos é SQL, com duas exceções em Python:
+`int_clima__spi_mensal.py` (o SPI-3 precisa da distribuição gama do SciPy, que o SQL do DuckDB não
+tem) e `predicao/fct_previsao_subitem.py` (previsão mensal com XGBoost, em grupo próprio no
+`predicao_job`). Todo modelo novo aparece sozinho no Dagster
 (`orchestration/assets/dbt_assets.py`), e os testes do dbt viram *asset checks*.
 
 ## Regras que valem para todos (PLAN_E3_E4.md, Seções 1 e 6)
@@ -76,8 +78,8 @@ da distribuição gama do SciPy, que o SQL do DuckDB não tem): todo modelo novo
 ## Dúvidas comuns
 
 - **`Catalog Error: Table … does not exist`**: o loader da sua fonte ainda não rodou nesse banco.
-- **O schema saiu `main_silver`**: o modelo está fora de `staging/`, `intermediate/`, `marts/` ou
-  `semantic/`, ou alguém sobrescreveu o `+schema`. Quem define os schemas é o `dbt_project.yml`.
+- **O schema saiu `main_silver`**: o modelo está fora de `staging/`, `intermediate/`, `marts/`,
+  `semantic/` ou `predicao/`, ou alguém sobrescreveu o `+schema`. Quem define os schemas é o `dbt_project.yml`.
 - **`database is locked` / "arquivo já está sendo usado por outro processo"**: outro processo
   (Dagster, um loader, o `dagster dev` ou um notebook) está com o arquivo aberto. O DuckDB aceita um
   escritor por vez. O Metabase nunca abre este arquivo: ele lê a cópia da Gold no Postgres.

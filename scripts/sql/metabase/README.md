@@ -61,7 +61,7 @@ sobrescreve. Para rascunhos, use outra coleção.
 | Arquivo | Pergunta do projeto | Banco | Situação |
 |---|---|---|---|
 | `p1_inflacao_12m_por_setor.sql` | 1. Inflação acumulada do meu setor nos últimos 12 meses | Postgres | Lê `serie.fct_inflacao_mensal` + `serie.dim_cesta_ipca_scd2` |
-| `p2_sazonalidade_por_mes.sql` | 2. Sazonalidade e meses de pico da inflação | Postgres | Média por mês do ano, de jul/2006 em diante. **Falta** o efeito do clima (não chega à Gold; INMET exige token) |
+| `p2_sazonalidade_por_mes.sql` | 2. Sazonalidade e meses de pico da inflação | Postgres | Média por mês do ano, de jul/2006 em diante. O cruzamento climático está no painel dedicado `painel_clima.toml` (`clima_c4_alimentacao_x_clima_sp.sql`, `clima_c6_spi_polos.sql`) |
 | `p3_poder_de_compra_desde_2006.sql` | 3. Poder de compra desde 2006 | Postgres | Inflação pelo número-índice (1737) |
 | `p3_salario_minimo_real.sql` | 3. O salário mínimo acompanhou a inflação? | Postgres | Lê `serie.fct_salario_minimo_mensal`: nominal x corrigido pelo IPCA, desde jan/2006 |
 | `p4_brasil_x_regiao.sql` | 4. Brasil x praça do lojista, IPCA x INPC | Postgres | Último mês, todas as localidades |

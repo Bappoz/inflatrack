@@ -1,114 +1,84 @@
-# Inflatrack Auth API
+# InflaTrack Web API (`web/backend`)
 
-API Python/FastAPI com Supabase Auth para autenticação e SQLAlchemy para
-persistência dos dados dos usuários no PostgreSQL do Supabase.
+API Python/FastAPI que atende o site do InflaTrack (`web/frontend/`). Ela não depende do pacote `inflatrack` nem do banco analítico local: toda autenticação e leitura de dados acontece contra o **Supabase** (Auth + PostgreSQL), e a assistente **Felícia** conversa diretamente com um **proxy LiteLLM** (formato OpenAI) usando `httpx`.
+
+## Endpoints
+
+| Método e rota | Autenticação | Papel |
+|---|---|---|
+| `GET /health` | Pública | Healthcheck (`{"status": "ok"}`) |
+| `POST /auth/register` | Pública | Cria conta no Supabase Auth e sincroniza `public.users` (`name`, `email`, `state`) |
+| `POST /auth/login` | Pública | Autentica no Supabase Auth e grava cookies `HttpOnly` (`inflatrack_access_token`, `inflatrack_refresh_token`) |
+| `GET /auth/me` | Cookie de sessão | Valida/renova sessão no Supabase Auth e devolve `{id, email, nome, state}` |
+| `POST /auth/logout` | Cookie de sessão | Encerra sessão no Supabase Auth (quando há access token) e remove cookies |
+| `GET /dashboard` | Cookie de sessão | Lê `dashboard_localidade` e `painel_grafico` (`p3_salario_minimo_real`) no Supabase, recortando `history` por `periodo` |
+| `GET /produtos` | Cookie de sessão | Lista todos os subitens do IPCA com previsão publicada (~377 itens) para filtro local no navegador |
+| `POST /reajuste` | Cookie de sessão | Calcula o preço sugerido (`preco_atual * (1 + variacao_prevista_pct / 100)`) e faixa de erro sem gravar nem logar o preço (ADR 0004) |
+| `GET /previsoes/destaques` | Cookie de sessão | Retorna os 10 subitens com maior alta prevista para o próximo mês na `localidade` |
+| `POST /chat` | Cookie de sessão | Conversa com a assistente **Felícia** (recebe `message` e até 10 itens de `history` do navegador; executa até 5 rodadas de ferramentas: `consultar_inflacao`, `buscar_produto` e `prever_reajuste`) |
 
 ## Executar localmente
 
-Execute os comandos abaixo na raiz do repositório, com Python 3.12 ou superior:
+Com Python 3.12+ (a partir da raiz do repositório):
 
 ```bash
 python3.12 -m venv web/backend/.venv
 source web/backend/.venv/bin/activate
-python -m pip install -e . -r web/backend/requirements.txt
+python -m pip install -r web/backend/requirements.txt
 ```
 
-A instalação com `-e .` inclui o pacote local `inflatrack` e suas dependências,
-necessários para importar os helpers de banco usados pela API.
+Ou com `uv`:
 
-Se `web/backend/.env` ainda não existir, copie `web/backend/.env.example` para
-esse caminho. Configure:
+```bash
+uv run --with-requirements web/backend/requirements.txt --directory web/backend uvicorn app:app --reload --port 8000
+```
 
-- `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY`: autenticação.
-- `DATABASE_URL`: conexão PostgreSQL usada pelo SQLAlchemy para `public.users`.
-- `DIRECT_URL`: conexão direta ou session pooler para aplicar o esquema.
+### Variáveis de ambiente
 
-As duas conexões devem apontar para o mesmo projeto do Supabase Auth. URLs
-`postgres://` e `postgresql://` usam o driver Psycopg 3. O parâmetro `pgbouncer`
-de URLs copiadas do Prisma é removido antes de conectar; prepared statements
-ficam desativados e o pool de conexões é delegado ao Supabase. Recomenda-se
-`sslmode=require` nas URLs do Supabase. Nunca coloque essas URLs no frontend.
+Copie [`web/backend/.env.example`](.env.example) para `web/backend/.env` (não versionado) e configure:
 
-Depois, entre na pasta do backend, aplique o esquema uma vez e inicie a API:
+| Variável | Uso |
+|---|---|
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Autenticação no Supabase Auth |
+| `DATABASE_URL` | Conexão PostgreSQL do Supabase (pooler, porta `6543`, `sslmode=require`) usada pelo SQLAlchemy para `public.users` e tabelas publicadas (`003`/`004`) |
+| `DIRECT_URL` | Conexão direta ou session pooler (porta `5432`) usada apenas por `python database.py` para aplicar `migrations/002_users.sql` |
+| `CORS_ORIGINS` | Origens permitidas (em produção, a URL do site; como o frontend usa rewrite `/api/*`, o navegador fala no mesmo domínio) |
+| `COOKIE_SECURE` | `false` em `localhost`; **`true` em produção (HTTPS)** |
+| `LITELLM_PROXY_URL`, `LITELLM_API_KEY` | URL e chave do proxy LiteLLM usado pela Felícia |
+| `LITELLM_MODEL` | Nome do modelo no proxy (padrão `gpt-5.4-mini`, **sem** o prefixo `openai/`) |
+
+> URLs `postgres://` e `postgresql://` usam o driver `psycopg` 3 (`NullPool`, `prepare_threshold=None`), compatível com o transaction pooler do Supabase. O parâmetro `pgbouncer` (de URLs copiadas do Prisma) é removido automaticamente.
+
+### Aplicar esquema no Supabase e subir a API
 
 ```bash
 cd web/backend
-.venv/bin/python database.py
+.venv/bin/python database.py                                  # aplica migrations/002_users.sql via DIRECT_URL
 .venv/bin/python -m uvicorn app:app --reload --port 8000
 ```
 
-O comando `database.py` usa exclusivamente `DIRECT_URL`. Pode ser repetido após
-atualizações do script de esquema; não apaga os usuários existentes.
-Para parar a API, use **Ctrl+C** (Ctrl+Z apenas suspende o processo).
+As tabelas do dashboard e da previsão são criadas pelas migrations `migrations/003_publicacao_inflatrack.sql` e `migrations/004_dashboard_localidade.sql` no SQL Editor do Supabase e populadas pelo pipeline local (`just publicar-site` — ver [`docs/como_rodar/publicar_site.md`](../../docs/como_rodar/publicar_site.md)).
 
-O login cria cookies de sessão `HttpOnly`; em produção com HTTPS, defina `COOKIE_SECURE=true`.
+## Estrutura e migrations
 
-O frontend chama a API pelo próprio domínio, em `/api`, e o Next repassa para
-`BACKEND_URL` (padrão `http://localhost:8000`). Assim os cookies ficam no domínio
-do site. Configure `CORS_ORIGINS` com as origens reais do frontend em cada
-ambiente. O deploy está em `docs/como_rodar/deploy_vercel.md`.
+| Arquivo | Papel |
+|---|---|
+| `app.py` | Aplicação FastAPI, rotas, cookies de sessão e registro das ferramentas da Felícia |
+| `chat.py` | Cliente `httpx` para `/v1/chat/completions` do proxy LiteLLM e laço de `tool_calls` (sem estado no servidor) |
+| `publicacao.py` | Consultas às 6 tabelas publicadas no Supabase (`dashboard_localidade`, `previsao_subitem`, `subitem`, `uf_praca`, `resumo_subitem`, `painel_grafico`) e cálculo de reajuste |
+| `database.py` | Engine SQLAlchemy (`psycopg` 3 + `NullPool`), upsert de `public.users` e comando `migrate()` |
+| `vercel.json` | Configuração do deploy serverless na Vercel (exclui `tests/`, `migrations/`, `.venv/`, `README.md`) |
+| `migrations/001_profiles.sql` | Esquema legado opcional de `public.profiles` (não aplicado por `database.py`) |
+| `migrations/002_users.sql` | Tabela `public.users` (PK `email`, `user_id` FK para `auth.users`, `state`, RLS e triggers de sincronização com Supabase Auth) |
+| `migrations/003_publicacao_inflatrack.sql` | Tabelas `previsao_subitem`, `subitem`, `uf_praca`, `resumo_subitem`, `painel_grafico` (RLS leitura pública, escrita só pelo dono) |
+| `migrations/004_dashboard_localidade.sql` | Tabela `dashboard_localidade` com JSON pré-calculado por praça |
 
-`POST /auth/register` recebe `name`, `email`, `state` (sigla da UF), `password`
-e `confirm_password`. O cadastro verifica a disponibilidade da tabela antes de
-chamar o Supabase Auth e grava nome, e-mail e estado com SQLAlchemy, usando o
-UUID do Auth como vínculo. A gravação é um upsert por `user_id`, compatível com
-os triggers já existentes. Nome e estado continuam nos metadados do Auth.
-O endpoint nunca retorna tokens nem salva senhas em `public.users`.
+## Testes
 
-Se a conexão falhar depois da criação no Auth, a API retorna erro explícito
-informando que a conta já foi criada, em vez de indicar sucesso ou recriá-la.
-Reaplique o esquema após restaurar a conexão para sincronizar os metadados.
-O cadastro HTTP no Auth e o upsert da API não formam uma única transação;
-os triggers mantêm a cópia inicial atômica no banco do Supabase.
-
-O dashboard continua usando o PostgreSQL analítico local, configurado pelas
-variáveis `POSTGRES_*`; `DATABASE_URL` não muda a origem dos seus indicadores.
-
-## Tabela `public.users` no Supabase
-
-O Supabase Auth mantém as credenciais em `auth.users`. O comando `database.py`
-aplica [`migrations/002_users.sql`](migrations/002_users.sql) via SQLAlchemy.
-Não há criação automática de tabelas ao iniciar o servidor.
-
-Como alternativa, aplique o mesmo script pelo navegador:
-
-1. Abra o mesmo projeto configurado em `SUPABASE_URL` no Supabase Dashboard.
-2. Em **SQL Editor → New query**, cole o conteúdo completo de
-   [`migrations/002_users.sql`](migrations/002_users.sql) e execute com **Run**.
-   O script pode ser reexecutado se a tabela já existir.
-3. Em **Table Editor**, selecione o schema `public` e a tabela `users`.
-
-O script cria `public.users`, adiciona a coluna `state`, preenche os usuários
-já existentes e instala triggers para sincronizar novos cadastros e alterações
-de e-mail/nome/estado na mesma transação do Supabase Auth. Usuários antigos
-sem estado nos metadados ficam com `state` nulo. O e-mail é a chave primária e tem unicidade sem distinção entre
-maiúsculas e minúsculas; `user_id` referencia `auth.users.id`. Senhas nunca são
-copiadas para `public.users`.
-
-Para conferir a sincronização sem exibir dados pessoais, execute no SQL Editor:
-
-```sql
-select
-    (select count(*) from auth.users where email is not null) as usuarios_auth,
-    (select count(*) from public.users) as usuarios_publicos,
-    (
-        select count(*)
-        from auth.users a
-        left join public.users u on u.user_id = a.id
-        where a.email is not null
-          and (
-              u.user_id is null
-              or u.email is distinct from lower(a.email)
-              or u.name is distinct from coalesce(
-                  nullif(btrim(a.raw_user_meta_data ->> 'full_name'), ''),
-                  split_part(lower(a.email), '@', 1)
-              )
-              or u.state is distinct from a.raw_user_meta_data ->> 'state'
-          )
-    ) as usuarios_nao_sincronizados;
+```bash
+uv run --with-requirements web/backend/requirements.txt --with pytest pytest web/backend/tests -v
 ```
 
-O resultado esperado é `usuarios_nao_sincronizados = 0`.
+## Deploy
 
-`migrations/001_profiles.sql` continua disponível para projetos que também
-queiram a tabela `public.profiles`; ela não é alterada por `002_users.sql`.
+O passo a passo de deploy na Vercel + Supabase está em [`docs/como_rodar/deploy_vercel.md`](../../docs/como_rodar/deploy_vercel.md).
