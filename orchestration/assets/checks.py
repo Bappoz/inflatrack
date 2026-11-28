@@ -12,7 +12,7 @@ O SLA de cada fonte vem da cadência de divulgação dela (docs/evidencias/e3/sl
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import duckdb
@@ -202,7 +202,7 @@ def avaliar(sla: Sla) -> AssetCheckResult:
     if mais_recente is None:
         return _erro(f"Tabela {sla.tabela} está vazia")
 
-    mais_recente = mais_recente if isinstance(mais_recente, date) else mais_recente.date()
+    mais_recente = mais_recente.date() if isinstance(mais_recente, datetime) else mais_recente
     atraso = (date.today() - mais_recente).days
     cumpre_sla = atraso <= sla.atraso_max_dias
     cumpre_volume = total >= sla.volume_minimo
@@ -238,6 +238,10 @@ def avaliar_commodities() -> AssetCheckResult:
     total = sum(linha[3] for linha in linhas)
     atrasadas = {}
     for simbolo, intervalo, mais_recente, _ in linhas:
+        if mais_recente is None:
+            atrasadas[simbolo] = f"sem data ({intervalo})"
+            continue
+        mais_recente = mais_recente.date() if isinstance(mais_recente, datetime) else mais_recente
         atraso = (hoje - mais_recente).days
         if atraso > ATRASO_MAX_COMMODITIES.get(intervalo, ATRASO_MAX_COMMODITIES["daily"]):
             atrasadas[simbolo] = f"{mais_recente} ({atraso}d, {intervalo})"

@@ -31,6 +31,7 @@ TABELAS_DASHBOARD = (
     "dim_localidade",
     "dim_cesta_ipca_scd2",
     "fct_inflacao_mensal",
+    "fct_salario_minimo_mensal",
 )
 
 

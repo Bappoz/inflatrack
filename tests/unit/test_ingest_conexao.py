@@ -71,3 +71,18 @@ def test_coleta_do_pib_vai_ate_o_ano_corrente_por_padrao(monkeypatch: pytest.Mon
 
     assert bronze_pib.main(["coletar"]) == 0
     assert recebido["ate"] == 2027
+
+
+def test_dsn_do_ambiente_codifica_caracteres_especiais(monkeypatch: pytest.MonkeyPatch) -> None:
+    from inflatrack.common.db import dsn_do_ambiente
+
+    monkeypatch.setenv("POSTGRES_USER", "usr@local")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "1Senh@#/:?")
+    monkeypatch.setenv("POSTGRES_HOST", "localhost")
+    monkeypatch.setenv("POSTGRES_PORT", "5432")
+    monkeypatch.setenv("POSTGRES_DB", "inflatrack")
+
+    assert (
+        dsn_do_ambiente()
+        == "postgresql://usr%40local:1Senh%40%23%2F%3A%3F@localhost:5432/inflatrack"
+    )

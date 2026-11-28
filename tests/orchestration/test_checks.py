@@ -223,16 +223,20 @@ def test_dashboard_job_is_focused_and_scheduled() -> None:
     assert selected == {
         "ipca_duckdb",
         "ipca_metadados_duckdb",
+        "salario_minimo_duckdb",
         "silver/seed_agregado_sidra",
         "silver/seed_localidade_ibge",
         "silver/seed_variavel_sidra",
         "silver/stg_ipca__metadados",
         "silver/stg_ipca__observacao",
         "silver/int_ipca__mensal",
+        "silver/stg_salario_minimo__mes",
+        "silver/int_salario_minimo__mensal",
         "gold/dim_calendario",
         "gold/dim_localidade",
         "gold/dim_cesta_ipca_scd2",
         "gold/fct_inflacao_mensal",
+        "gold/fct_salario_minimo_mensal",
         "dashboard_serie_postgres",
         # Publica no Supabase o que o site lê: atualizar o dashboard já atualiza o site.
         "site_supabase",
@@ -268,6 +272,38 @@ def test_toda_fonte_sem_tabela_vira_erro_e_nao_excecao(tmp_path, monkeypatch, ch
 
     assert not res.passed
     assert res.severity == AssetCheckSeverity.ERROR
+
+
+def test_avaliar_aceita_datetime_do_duckdb(monkeypatch):
+    from datetime import datetime
+
+    sla = checks.Sla(
+        tabela="bronze.teste",
+        data="data_ref",
+        atraso_max_dias=10,
+        sla_declarado="10d",
+        volume_minimo=1,
+        rotulo="Teste",
+        unidade="linhas",
+    )
+    monkeypatch.setattr(checks, "_consultar", lambda sql: [(datetime.now(), 5)])
+
+    res = checks.avaliar(sla)
+
+    assert res.passed
+
+
+def test_avaliar_commodities_trata_data_nula_sem_excecao(monkeypatch):
+    monkeypatch.setattr(
+        checks,
+        "_consultar",
+        lambda sql: [("WTI", "daily", None, 1000)],
+    )
+
+    res = checks.avaliar_commodities()
+
+    assert not res.passed
+    assert "sem data" in res.metadata["series_atrasadas"].value
 
 
 @pytest.mark.parametrize(

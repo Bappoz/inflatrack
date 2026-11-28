@@ -381,12 +381,13 @@ def capturar(
 
     # Lê até o fim do WAL de agora; o que for confirmado depois fica para a próxima captura.
     (limite,) = conexao.execute("select (pg_current_wal_lsn() - '0/0')::bigint").fetchone()
+    tamanho_lote: int | None = MUDANCAS_POR_LOTE
     while True:
         mensagens = conexao.execute(
             "select (lsn - '0/0')::bigint, xid::text::bigint, data"
             " from pg_logical_slot_peek_binary_changes(%s, %s::pg_lsn, %s,"
             " 'proto_version', '1', 'publication_names', %s)",
-            (slot, _texto_lsn(limite), MUDANCAS_POR_LOTE, publicacao),
+            (slot, _texto_lsn(limite), tamanho_lote, publicacao),
         ).fetchall()
         if not mensagens:
             break
@@ -395,11 +396,18 @@ def capturar(
         lidas, novas = lidas + lote_lidas, novas + lote_novas
         if not avancar:
             break
-        if fim is not None:
-            conexao.execute(
-                "select pg_replication_slot_advance(%s, %s::pg_lsn)",
-                (slot, _texto_lsn(fim)),
-            )
+        if fim is None:
+            # Transação maior que MUDANCAS_POR_LOTE ainda não alcançou o commit 'C' neste lote:
+            # relê sem limite até o fim do WAL para evitar loop infinito no mesmo prefixo.
+            if tamanho_lote is not None and len(mensagens) >= tamanho_lote:
+                tamanho_lote = None
+                continue
+            break
+        conexao.execute(
+            "select pg_replication_slot_advance(%s, %s::pg_lsn)",
+            (slot, _texto_lsn(fim)),
+        )
+        tamanho_lote = MUDANCAS_POR_LOTE
     if avancar:
         # Tudo o que foi confirmado até `limite` já está na Bronze. O resto do WAL até ali não
         # gera mensagem (a cópia para `serie`, por exemplo) e só avança o slot por aqui; sem

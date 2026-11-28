@@ -59,16 +59,20 @@ dashboard_job = define_asset_job(
     AssetSelection.assets(
         AssetKey("ipca_duckdb"),
         AssetKey("ipca_metadados_duckdb"),
+        AssetKey("salario_minimo_duckdb"),
         AssetKey(["silver", "seed_agregado_sidra"]),
         AssetKey(["silver", "seed_localidade_ibge"]),
         AssetKey(["silver", "seed_variavel_sidra"]),
         AssetKey(["silver", "stg_ipca__metadados"]),
         AssetKey(["silver", "stg_ipca__observacao"]),
         AssetKey(["silver", "int_ipca__mensal"]),
+        AssetKey(["silver", "stg_salario_minimo__mes"]),
+        AssetKey(["silver", "int_salario_minimo__mensal"]),
         AssetKey(["gold", "dim_calendario"]),
         AssetKey(["gold", "dim_localidade"]),
         AssetKey(["gold", "dim_cesta_ipca_scd2"]),
         AssetKey(["gold", "fct_inflacao_mensal"]),
+        AssetKey(["gold", "fct_salario_minimo_mensal"]),
         AssetKey("dashboard_serie_postgres"),
         # O site lê só o Supabase: o job termina publicando lá o que acabou de calcular.
         AssetKey("site_supabase"),
@@ -168,6 +172,9 @@ SCHEDULES = [
         execution_timezone=FUSO,
         default_status=DefaultScheduleStatus.RUNNING,
     ),
+    # Consolidação completa (inclui pib_duckdb, clima, macro e serie_postgres): desligado por
+    # padrão para não disputar recursos com o dashboard diário; ativável na UI do Dagster.
+    ScheduleDefinition(job=analitico_job, cron_schedule="0 21 * * *", execution_timezone=FUSO),
     # Dia 14, 11h: depois da janela do IPCA (dias 9 a 13), prevê o mês seguinte e publica.
     ScheduleDefinition(job=predicao_job, cron_schedule="0 11 14 * *", execution_timezone=FUSO),
 ]
