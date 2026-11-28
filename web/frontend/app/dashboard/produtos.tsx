@@ -32,7 +32,7 @@ function variacao(pct: number, subiu: string, caiu: string, estavel: string): st
 
 /** Minúsculas e sem acento: "Pão" e "pao" se encontram. */
 function semAcento(texto: string): string {
-  return texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
 /** Até 10 produtos cujo nome contém o termo; os que começam com ele vêm primeiro. */
@@ -85,6 +85,8 @@ export default function Produtos({
   const sugestoes = useMemo(() => filtrar(catalogo, busca), [catalogo, busca]);
   const sugestoesVisiveis = produto ? [] : sugestoes;
 
+  const [catalogoCarregado, setCatalogoCarregado] = useState(false);
+
   useEffect(() => {
     // A lista inteira (~380 nomes) vem uma vez e fica 24 h no cache: a busca é local e instantânea.
     let ativo = true;
@@ -93,13 +95,19 @@ export default function Produtos({
         if (status === 401) return router.replace("/login");
         if (ativo && ok) setCatalogo((corpo as { produtos: Produto[] }).produtos);
       })
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => {
+        if (ativo) setCatalogoCarregado(true);
+      });
     return () => {
       ativo = false;
     };
   }, [router]);
 
   useEffect(() => {
+    // Espera o primeiro retorno de `/produtos` antes de pedir destaques para evitar
+    // duas requisições simultâneas disputando rotação do refresh token.
+    if (!catalogoCarregado) return;
     let ativo = true;
     getComCache(`${apiUrl}/previsoes/destaques?localidade=${codigoLocalidade}`)
       .then(({ status, ok, corpo }) => {
@@ -111,7 +119,7 @@ export default function Produtos({
     return () => {
       ativo = false;
     };
-  }, [codigoLocalidade, router]);
+  }, [catalogoCarregado, codigoLocalidade, router]);
 
   async function calcular(event: React.FormEvent) {
     event.preventDefault();
@@ -120,6 +128,7 @@ export default function Produtos({
     const valor = lerPreco(preco);
     if (!produto) return setErro("Escolha um produto da lista de sugestões.");
     if (!Number.isFinite(valor) || valor <= 0) return setErro("Informe o preço atual, como 12,50.");
+    if (valor > 1_000_000) return setErro("O preço atual deve ser de no máximo R$ 1.000.000,00.");
     setCalculando(true);
     try {
       const resposta = await fetch(`${apiUrl}/reajuste`, {
@@ -131,7 +140,17 @@ export default function Produtos({
       if (resposta.status === 401) return router.replace("/login");
       const corpo = await resposta.json().catch(() => null);
       if (resposta.ok) setResultado(corpo as Reajuste);
-      else setErro(typeof corpo?.detail === "string" ? corpo.detail : "Não foi possível calcular.");
+      else {
+        const detalhe = Array.isArray(corpo?.detail)
+          ? corpo.detail
+              .map((item: { msg?: string }) => item.msg)
+              .filter(Boolean)
+              .join(" ")
+          : typeof corpo?.detail === "string"
+            ? corpo.detail
+            : "";
+        setErro(detalhe || "Não foi possível calcular.");
+      }
     } catch {
       setErro("Não consegui falar com o servidor. Tente de novo em instantes.");
     } finally {

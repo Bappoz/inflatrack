@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from inflatrack.reverse_etl.publicar_site import (
@@ -51,6 +51,13 @@ def test_linhas_json_converte_data_e_decimal() -> None:
     linhas = linhas_json([{"mes": date(2026, 10, 1), "pct": Decimal("4.56"), "nome": "x"}])
 
     assert linhas == [{"mes": "2026-10-01", "pct": 4.56, "nome": "x"}]
+
+
+def test_linhas_json_preserva_hora_em_datetime() -> None:
+    instante = datetime(2026, 11, 28, 15, 30, 45, tzinfo=UTC)
+    linhas = linhas_json([{"gerado_em": instante, "dia": date(2026, 11, 28)}])
+
+    assert linhas == [{"gerado_em": "2026-11-28T15:30:45+00:00", "dia": "2026-11-28"}]
 
 
 def test_painel_traz_so_o_painel_do_lojista_sem_o_reajuste_por_produto() -> None:

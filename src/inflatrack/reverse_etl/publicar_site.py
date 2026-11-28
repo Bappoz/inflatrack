@@ -124,8 +124,10 @@ def linhas_json(linhas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Datas viram ISO e Decimal vira float, para caber no jsonb."""
 
     def converter(valor: Any) -> Any:
-        if isinstance(valor, datetime | date):
-            return valor.isoformat()[:10] if isinstance(valor, date) else valor.isoformat()
+        if isinstance(valor, datetime):
+            return valor.isoformat()
+        if isinstance(valor, date):
+            return valor.isoformat()[:10]
         if isinstance(valor, Decimal):
             return float(valor)
         return valor

@@ -160,21 +160,34 @@ def _run_refeito(disparador: Disparador, run_id: str) -> str | None:
     return tags.get(AUTO_RETRY_RUN_ID_TAG)
 
 
-def _op_de_fonte(pedido: Pedido):
+def _tags_da_fonte(nome_job: str, agora: datetime) -> dict[str, str]:
+    particoes = JOBS_DE_FONTE[nome_job]
+    if particoes is None:
+        return {}
+    chaves = particoes.get_partition_keys(current_time=agora)
+    return {
+        ASSET_PARTITION_RANGE_START_TAG: chaves[0],
+        ASSET_PARTITION_RANGE_END_TAG: chaves[-1],
+    }
+
+
+def _op_de_fonte(nome_job: str):
     # Entradas `Nothing` só ordenam: a op recebe o fim das anteriores, não o status delas.
     @op(
-        name=f"popular_{pedido.job}",
+        name=f"popular_{nome_job}",
         required_resource_keys={"disparador"},
-        ins={f"apos_{job}": In(Nothing) for job in ESPERA.get(pedido.job, ())},
+        ins={f"apos_{job}": In(Nothing) for job in ESPERA.get(nome_job, ())},
     )
     def _popular(context: OpExecutionContext) -> str:
         disparador: Disparador = context.resources.disparador
+        # Calcula o intervalo na execução (não no import) para acompanhar viradas de mês/ano.
+        tags = _tags_da_fonte(nome_job, datetime.now(UTC))
         try:
-            run_id = disparador.submeter(pedido.job, pedido.tags)
+            run_id = disparador.submeter(nome_job, tags)
         except Exception as erro:  # noqa: BLE001 — a falha de uma fonte não derruba as outras.
-            context.log.error("%s: não foi possível disparar: %s", pedido.job, erro)
+            context.log.error("%s: não foi possível disparar: %s", nome_job, erro)
             return "NAO_DISPARADO"
-        context.log.info("%s: run %s %s", pedido.job, run_id, pedido.tags or "")
+        context.log.info("%s: run %s %s", nome_job, run_id, tags or "")
         while True:
             status = disparador.status(run_id)
             while status not in TERMINAIS:
@@ -186,17 +199,16 @@ def _op_de_fonte(pedido: Pedido):
             if refeito is None:
                 break
             context.log.warning(
-                "%s: run %s falhou; o Dagster o refaz em %s", pedido.job, run_id, refeito
+                "%s: run %s falhou; o Dagster o refaz em %s", nome_job, run_id, refeito
             )
             run_id = refeito
-        context.log.info("%s: %s", pedido.job, status.value)
+        context.log.info("%s: %s", nome_job, status.value)
         return status.value
 
     return _popular
 
 
-PEDIDOS = pedidos_de_populacao(datetime.now(UTC))
-OPS_DE_FONTE = {pedido.job: _op_de_fonte(pedido) for pedido in PEDIDOS}
+OPS_DE_FONTE = {nome_job: _op_de_fonte(nome_job) for nome_job in JOBS_DE_FONTE}
 
 
 @op(ins={nome: In(str) for nome in OPS_DE_FONTE})

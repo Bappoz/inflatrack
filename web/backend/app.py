@@ -1,4 +1,8 @@
+import asyncio
 import os
+import time
+from collections import deque
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal, Self
 from uuid import UUID
@@ -105,6 +109,8 @@ class RegistrationRequest(BaseModel):
         password = value.get_secret_value()
         if len(password) < 8:
             raise ValueError("A senha deve ter pelo menos 8 caracteres.")
+        if len(password) > 512:
+            raise ValueError("A senha excede o tamanho máximo permitido.")
         return value
 
     @model_validator(mode="after")
@@ -121,8 +127,17 @@ class RegistrationResponse(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     email: EmailStr
     password: SecretStr
+
+    @field_validator("password")
+    @classmethod
+    def validate_login_password(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value()) > 512:
+            raise ValueError("A senha excede o tamanho máximo permitido.")
+        return value
 
 
 def _is_duplicate_email_error(payload: object) -> bool:
@@ -167,6 +182,23 @@ async def hide_validation_input(
     return JSONResponse(status_code=422, content={"detail": errors})
 
 
+class _SessionExpiredError(HTTPException):
+    """Sessão inválida ou expirada: limpa os cookies para evitar loop de redirecionamento."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(status_code=401, detail=detail)
+
+
+@app.exception_handler(_SessionExpiredError)
+async def handle_session_expired(
+    request: Request,
+    exception: _SessionExpiredError,
+) -> JSONResponse:
+    response = JSONResponse(status_code=401, content={"detail": exception.detail})
+    _clear_session_cookies(response)
+    return response
+
+
 @app.get("/health")
 async def health_check() -> dict[str, str]:
     return {"status": "ok"}
@@ -184,7 +216,73 @@ def _supabase_config() -> tuple[str, str]:
 
 
 def _cookie_secure() -> bool:
-    return os.getenv("COOKIE_SECURE", "false").lower() == "true"
+    configured = os.getenv("COOKIE_SECURE")
+    if configured is not None:
+        return configured.lower() == "true"
+    return bool(os.getenv("VERCEL"))
+
+
+def _clear_session_cookies(response: Response) -> None:
+    cookie_options = {
+        "httponly": True,
+        "secure": _cookie_secure(),
+        "samesite": "lax",
+        "path": "/",
+    }
+    response.delete_cookie("inflatrack_access_token", **cookie_options)
+    response.delete_cookie("inflatrack_refresh_token", **cookie_options)
+
+
+# Agrupa renovações simultâneas do mesmo refresh_token (ex.: aba Produtos abre duas rotas
+# juntas quando o access_token acaba de expirar) para não acionar detecção de reuso no Supabase.
+_REFRESH_INFLIGHT: dict[str, asyncio.Task[dict[str, object]]] = {}
+_CHAT_RATE_WINDOW_S = 60.0
+_CHAT_TIMESTAMPS: dict[str, deque[float]] = {}
+
+
+def _reset_chat_rate_limit() -> None:
+    _CHAT_TIMESTAMPS.clear()
+
+
+def _check_chat_rate_limit(user_id: str) -> None:
+    limite = int(os.getenv("CHAT_RATE_LIMIT_PER_MIN", "20"))
+    if limite <= 0:
+        return
+    agora = time.monotonic()
+    fila = _CHAT_TIMESTAMPS.setdefault(user_id, deque())
+    while fila and agora - fila[0] > _CHAT_RATE_WINDOW_S:
+        fila.popleft()
+    if len(fila) >= limite:
+        raise HTTPException(
+            status_code=429,
+            detail="Muitas mensagens em pouco tempo. Aguarde um instante e tente novamente.",
+        )
+    fila.append(agora)
+
+
+async def _refresh_supabase_session(
+    supabase_url: str, publishable_key: str, refresh_token: str
+) -> dict[str, object]:
+    async def _run() -> dict[str, object]:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            refreshed = await client.post(
+                f"{supabase_url}/auth/v1/token?grant_type=refresh_token",
+                headers={"apikey": publishable_key},
+                json={"refresh_token": refresh_token},
+            )
+        if refreshed.is_error:
+            raise _SessionExpiredError("Sua sessão expirou. Entre novamente.")
+        session = refreshed.json()
+        if not isinstance(session, dict):
+            raise _SessionExpiredError("Sua sessão expirou. Entre novamente.")
+        return session
+
+    task = _REFRESH_INFLIGHT.get(refresh_token)
+    if task is None or task.done():
+        task = asyncio.create_task(_run())
+        _REFRESH_INFLIGHT[refresh_token] = task
+        task.add_done_callback(lambda done: _REFRESH_INFLIGHT.pop(refresh_token, None))
+    return await asyncio.shield(task)
 
 
 def _set_session_cookies(response: Response, session: dict[str, object]) -> None:
@@ -257,26 +355,10 @@ async def _authenticated_user(request: Request, response: Response) -> dict[str,
 
             if user_response is None or user_response.status_code == 401:
                 if not refresh_token:
-                    raise HTTPException(
-                        status_code=401,
-                        detail="Sua sessão expirou. Entre novamente.",
-                    )
-                refreshed = await client.post(
-                    f"{supabase_url}/auth/v1/token?grant_type=refresh_token",
-                    headers={"apikey": publishable_key},
-                    json={"refresh_token": refresh_token},
+                    raise _SessionExpiredError("Sua sessão expirou. Entre novamente.")
+                session = await _refresh_supabase_session(
+                    supabase_url, publishable_key, refresh_token
                 )
-                if refreshed.is_error:
-                    raise HTTPException(
-                        status_code=401,
-                        detail="Sua sessão expirou. Entre novamente.",
-                    )
-                session = refreshed.json()
-                if not isinstance(session, dict):
-                    raise HTTPException(
-                        status_code=401,
-                        detail="Sua sessão expirou. Entre novamente.",
-                    )
                 _set_session_cookies(response, session)
                 user = session.get("user")
             elif user_response.is_error:
@@ -298,7 +380,7 @@ async def _authenticated_user(request: Request, response: Response) -> dict[str,
         ) from error
 
     if not isinstance(user, dict):
-        raise HTTPException(status_code=401, detail="Sua sessão expirou. Entre novamente.")
+        raise _SessionExpiredError("Sua sessão expirou. Entre novamente.")
     return _public_user(user)
 
 
@@ -370,39 +452,64 @@ async def current_user(request: Request, response: Response) -> dict[str, str]:
 @app.post("/auth/logout")
 async def logout_user(request: Request, response: Response) -> dict[str, bool]:
     access_token = request.cookies.get("inflatrack_access_token")
-    if access_token:
+    refresh_token = request.cookies.get("inflatrack_refresh_token")
+    if access_token or refresh_token:
         supabase_url, publishable_key = _supabase_config()
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                await client.post(
-                    f"{supabase_url}/auth/v1/logout",
-                    headers={
-                        "apikey": publishable_key,
-                        "Authorization": f"Bearer {access_token}",
-                    },
-                )
-        except httpx.HTTPError:
+                token_to_revoke = access_token
+                if not token_to_revoke and refresh_token:
+                    refreshed = await client.post(
+                        f"{supabase_url}/auth/v1/token?grant_type=refresh_token",
+                        headers={"apikey": publishable_key},
+                        json={"refresh_token": refresh_token},
+                    )
+                    if refreshed.is_success:
+                        payload = refreshed.json()
+                        if isinstance(payload, dict) and isinstance(
+                            payload.get("access_token"), str
+                        ):
+                            token_to_revoke = payload["access_token"]
+                if token_to_revoke:
+                    await client.post(
+                        f"{supabase_url}/auth/v1/logout",
+                        headers={
+                            "apikey": publishable_key,
+                            "Authorization": f"Bearer {token_to_revoke}",
+                        },
+                    )
+        except (httpx.HTTPError, ValueError):
             pass
 
-    response.delete_cookie(
-        "inflatrack_access_token",
-        path="/",
-        secure=_cookie_secure(),
-        samesite="lax",
-    )
-    response.delete_cookie(
-        "inflatrack_refresh_token",
-        path="/",
-        secure=_cookie_secure(),
-        samesite="lax",
-    )
+    _clear_session_cookies(response)
     return {"ok": True}
+
+
+_CONEXAO_ATIVA: ContextVar[list[object] | None] = ContextVar("inflatrack_conexao", default=None)
 
 
 def _consultar_supabase(sql: str, params: dict[str, object]) -> list[dict[str, object]]:
     """Lê o que o pipeline publicou no Supabase (mesma conexão do cadastro, DATABASE_URL)."""
+    holder = _CONEXAO_ATIVA.get()
+    if holder is not None:
+        if not holder:
+            holder.append(get_engine().connect())
+        connection = holder[0]
+        return [dict(row) for row in connection.execute(text(sql), params).mappings()]
     with get_engine().connect() as connection:
         return [dict(row) for row in connection.execute(text(sql), params).mappings()]
+
+
+def _com_conexao_unica(funcao, *args):
+    """Abre no máximo uma conexão por requisição, reutilizada por `_consultar_supabase`."""
+    holder: list[object] = []
+    token = _CONEXAO_ATIVA.set(holder)
+    try:
+        return funcao(_consultar_supabase, *args)
+    finally:
+        _CONEXAO_ATIVA.reset(token)
+        if holder:
+            holder[0].close()
 
 
 @app.get("/dashboard")
@@ -414,14 +521,14 @@ async def dashboard(
 ) -> dict[str, object]:
     await _authenticated_user(request, response)
 
-    def ler() -> dict[str, object] | None:
-        dados = publicacao.dashboard(_consultar_supabase, localidade, periodo)
+    def ler(consultar) -> dict[str, object] | None:
+        dados = publicacao.dashboard(consultar, localidade, periodo)
         if dados is not None:
-            salario = publicacao.grafico(_consultar_supabase, "p3_salario_minimo_real")
+            salario = publicacao.grafico(consultar, "p3_salario_minimo_real")
             dados["minimum_wage"] = salario or []
         return dados
 
-    dados = await _ler_publicacao(ler)
+    dados = await _ler_publicacao(_com_conexao_unica, ler)
     if dados is None:
         raise HTTPException(status_code=404, detail="Praça sem dados publicados.")
     return dados
@@ -445,8 +552,13 @@ class ReajusteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     codigo_subitem: str = Field(min_length=1, max_length=20)
-    uf: str = Field(pattern=r"^[A-Za-z]{2}$")
+    uf: BrazilianState
     preco_atual: float = Field(gt=0, le=1_000_000)
+
+    @field_validator("uf", mode="before")
+    @classmethod
+    def normalize_uf(cls, value: object) -> object:
+        return value.strip().upper() if isinstance(value, str) else value
 
 
 @app.get("/produtos")
@@ -464,8 +576,8 @@ async def reajuste(
     await _authenticated_user(request, response)
     try:
         return await _ler_publicacao(
+            _com_conexao_unica,
             publicacao.prever_reajuste,
-            _consultar_supabase,
             payload.codigo_subitem,
             payload.uf,
             payload.preco_atual,
@@ -540,7 +652,8 @@ FERRAMENTAS_FELICIA = {
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest, request: Request, response: Response) -> ChatResponse:
-    await _authenticated_user(request, response)
+    user = await _authenticated_user(request, response)
+    _check_chat_rate_limit(user["id"] or user["email"])
     if not chat_configurado():
         raise HTTPException(status_code=503, detail="A Felicia não está configurada.")
     historico = [item.model_dump() for item in payload.history]

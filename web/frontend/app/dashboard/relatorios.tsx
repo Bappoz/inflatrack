@@ -130,7 +130,7 @@ export default function Relatorios({ data, selectedIndex }: AbaProps) {
         </ResponsiveContainer>
       </ChartPanel>
 
-      {data.minimum_wage.length > 0 && (
+      {(data.minimum_wage?.length ?? 0) > 0 && (
         <ChartPanel
           title="Salário mínimo: o valor no papel x o que ele compra"
           subtitle="Salário mínimo de cada mês e o mesmo valor corrigido pela inflação até hoje (Brasil)."

@@ -2,6 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "app.py": {
+      "maxDuration": 60,
       "excludeFiles": "{tests/**,migrations/**,.venv/**,**/__pycache__/**,.pytest_cache/**,README.md}"
     }
   }

@@ -35,9 +35,9 @@ FONTES = {
 def test_pedidos_cobrem_todas_as_fontes_e_nada_mais() -> None:
     pedidos = pedidos_de_populacao(datetime(2026, 11, 5, tzinfo=UTC))
     assert {pedido.job for pedido in pedidos} == FONTES
-    # Todo job de fonte registrado no Dagster entra; o analítico, a previsão (que precisa da Gold
-    # pronta) e o próprio popular ficam fora.
-    fora = {"analitico_job", "predicao_job", "popular_banco_job"}
+    # Todo job de fonte registrado no Dagster entra; o analítico, o dashboard, a previsão (que
+    # precisa da Gold pronta) e o próprio popular ficam fora.
+    fora = {"analitico_job", "dashboard_job", "predicao_job", "popular_banco_job"}
     assert {job.name for job in JOBS} - fora == FONTES
 
 

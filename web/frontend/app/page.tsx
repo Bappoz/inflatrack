@@ -38,30 +38,51 @@ export default function HomePage() {
   useEffect(() => {
     let active = true;
 
+    async function loadUser() {
+      try {
+        const userResponse = await fetch(`${apiUrl}/auth/me`, { credentials: "include" });
+        if (userResponse.status === 401) {
+          router.replace("/login");
+          return;
+        }
+        const currentUser = await userResponse.json().catch(() => null);
+        if (!userResponse.ok || !currentUser) {
+          throw new Error(currentUser?.detail ?? "Não foi possível validar sua sessão.");
+        }
+        if (active) setUser(currentUser as DashboardUser);
+      } catch (loadError) {
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Não foi possível validar sua sessão.",
+          );
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadUser();
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+
     async function loadDashboard() {
       setLoading(true);
       setError("");
 
       try {
-        const baseUrl = apiUrl;
-        const userResponse = await fetch(`${baseUrl}/auth/me`, { credentials: "include" });
-        if (userResponse.status === 401) {
-          router.replace("/login");
-          return;
-        }
-        const currentUser = await userResponse.json();
-        if (!userResponse.ok) {
-          throw new Error(currentUser.detail ?? "Não foi possível validar sua sessão.");
-        }
-        if (active) setUser(currentUser as DashboardUser);
-
         const dashboardParams = new URLSearchParams({
           localidade: selectedLocation,
           periodo: selectedPeriod,
-          indice: selectedIndex,
         });
         const dashboardResponse = await getComCache(
-          `${baseUrl}/dashboard?${dashboardParams.toString()}`,
+          `${apiUrl}/dashboard?${dashboardParams.toString()}`,
           { forcar: ignorarCache.current },
         );
         ignorarCache.current = false;
@@ -78,10 +99,10 @@ export default function HomePage() {
           setData(dashboardData);
           const primeiraCarga = !regiaoDaContaAplicada.current;
           regiaoDaContaAplicada.current = true;
-          if (primeiraCarga && selectedLocation === "1" && currentUser.state) {
+          if (primeiraCarga && selectedLocation === "1" && user?.state) {
             const accountLocation = dashboardData.location_options.find(
               (option) =>
-                option.uf?.toUpperCase() === String(currentUser.state).toUpperCase(),
+                option.uf?.toUpperCase() === String(user.state).toUpperCase(),
             );
             if (accountLocation) setSelectedLocation(String(accountLocation.codigo_localidade));
           }
@@ -103,9 +124,16 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, [reloadKey, router, selectedLocation, selectedPeriod, selectedIndex]);
+  }, [reloadKey, router, selectedLocation, selectedPeriod, user]);
 
   async function handleLogout() {
+    try {
+      for (const chave of Object.keys(localStorage)) {
+        if (chave.startsWith("inflatrack:")) localStorage.removeItem(chave);
+      }
+    } catch {
+      // ignora quando localStorage não está disponível
+    }
     await fetch(`${apiUrl}/auth/logout`, {
       method: "POST",
       credentials: "include",

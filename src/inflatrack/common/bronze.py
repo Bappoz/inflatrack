@@ -266,7 +266,7 @@ def carregar_duckdb(
                 f"WHERE ({lista}) IN (SELECT DISTINCT {lista} FROM _origem_bronze)"
             )
             conexao.execute(f"INSERT INTO {tabela} SELECT * FROM _origem_bronze")
-            inseridas = origem.num_rows
+            inseridas = conexao.execute("SELECT count(*) FROM _origem_bronze").fetchone()[0]
         else:
             iguais = " AND ".join(f"t.{c} IS NOT DISTINCT FROM o.{c}" for c in colunas)
             conexao.execute(

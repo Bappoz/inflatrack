@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import quote_plus
 
 DUCKDB_PADRAO = Path("data/duckdb/inflatrack.duckdb")
 
 
 def dsn_do_ambiente() -> str:
     """Monta o DSN a partir do .env / variáveis de ambiente."""
-    usuario = os.environ.get("POSTGRES_USER", "inflatrack")
-    senha = os.environ.get("POSTGRES_PASSWORD", "inflatrack")
+    usuario = quote_plus(os.environ.get("POSTGRES_USER", "inflatrack"))
+    senha = quote_plus(os.environ.get("POSTGRES_PASSWORD", "inflatrack"))
     host = os.environ.get("POSTGRES_HOST", "localhost")
     porta = os.environ.get("POSTGRES_PORT", "5432")
     banco = os.environ.get("POSTGRES_DB", "inflatrack")

@@ -243,3 +243,20 @@ def test_faixa_nao_cruza_o_preco_atual_contra_a_previsao(variacao: float, faixa)
     resultado = publicacao.prever_reajuste(supabase, "1101002", "SP", 10.0)
 
     assert resultado["faixa_preco"] == [pytest.approx(faixa[0]), pytest.approx(faixa[1])]
+
+
+def test_buscar_produto_vazio_nao_consulta_o_banco() -> None:
+    supabase = Supabase()
+
+    assert publicacao.buscar_produto(supabase, "   ") == []
+    assert supabase.consultas == []
+
+
+def test_buscar_produto_escapa_caracteres_especiais_do_ilike() -> None:
+    supabase = Supabase([])
+
+    publicacao.buscar_produto(supabase, r"100%_custo\a")
+
+    sql, params = supabase.consultas[0]
+    assert "escape" in sql.lower()
+    assert params["nome"] == r"%100\%\_custo\\a%"

@@ -175,3 +175,50 @@ def test_o_hash_depende_da_chave_e_nao_contem_o_cnpj() -> None:
 def test_captura_sem_chave_recusa_antes_de_tocar_no_banco(tmp_path) -> None:
     with pytest.raises(transacional.CdcError, match="CDC_CHAVE_PSEUDONIMO"):
         transacional.capturar(None, tmp_path, "")
+
+
+def test_captura_nao_entra_em_loop_quando_transacao_excede_tamanho_do_lote(
+    tmp_path, monkeypatch
+) -> None:
+    """Se um lote cheio não trouxer commit 'C', relê sem limite em vez de girar para sempre."""
+    monkeypatch.setattr(transacional, "MUDANCAS_POR_LOTE", 2)
+    insert = b"I" + struct.pack(">i", 1) + b"N" + _tupla("9", "Arroz")
+    lote_sem_commit = _mensagens(_inicio(), RELACAO)
+    lote_completo = _mensagens(_inicio(), RELACAO, insert, _fim(600))
+    chamadas_peek: list[int | None] = []
+    avancos: list[str] = []
+
+    class CursorFalso:
+        def __init__(self, dados):
+            self._dados = dados
+
+        def fetchone(self):
+            return self._dados
+
+        def fetchall(self):
+            return self._dados
+
+    class ConexaoFalsa:
+        def execute(self, sql: str, params=None):
+            if "pg_current_wal_lsn" in sql:
+                return CursorFalso((700,))
+            if "pg_logical_slot_peek_binary_changes" in sql:
+                tamanho = params[2]
+                chamadas_peek.append(tamanho)
+                if len(chamadas_peek) == 1:
+                    return CursorFalso(lote_sem_commit)
+                if len(chamadas_peek) == 2:
+                    return CursorFalso(lote_completo)
+                return CursorFalso([])
+            if "pg_replication_slot_advance" in sql:
+                avancos.append(params[1])
+                return CursorFalso(None)
+            raise AssertionError(f"SQL inesperado: {sql}")
+
+    monkeypatch.setattr(transacional, "_preparar_slot", lambda con, slot: None)
+    captura = transacional.capturar(ConexaoFalsa(), tmp_path, CHAVE)
+
+    assert chamadas_peek == [2, None, 2]
+    assert captura.lidas == 1
+    assert captura.novas == 1
+    assert avancos[0] == transacional._texto_lsn(600)
