@@ -114,6 +114,11 @@ nav:
     - Dados do Clima (INMET + Open-Meteo): dicionario/clima.md
     - El Niño / La Niña (RONI, NOAA): dicionario/enso.md
     - Previsão e Site (Supabase): dicionario/supabase.md
+  - Governança e LGPD:
+    - Visão Geral: governanca/index.md
+    - Catálogo e Linhagem: governanca/catalogo_e_linhagem.md
+    - Análise LGPD: governanca/lgpd.md
+    - Controle de Acesso: governanca/controle_de_acesso.md
   - Evidências:
     - E1 — IPCA/INPC (SIDRA): evidencias/evidencias.md
     - E1 — Macroeconomia: evidencias/evidencias_macro.md
