@@ -227,9 +227,10 @@ def test_para_depois_do_limite_de_rodadas() -> None:
 @pytest.mark.parametrize(
     "falha",
     [
-        [httpx.Response(503, text="App port is not ready")] * 2,
+        [httpx.Response(503, text="App port is not ready")] * 3,
         httpx.Response(403, json={"error": "modelo não permitido"}),
         httpx.Response(200, json={"sem": "choices"}),
+        httpx.Response(200, json={"choices": [{"message": {"tool_calls": ["malformado"]}}]}),
         httpx.ConnectError("sem rede"),
         httpx.ReadTimeout("demorou"),
     ],
@@ -243,12 +244,18 @@ def test_erro_do_proxy_vira_felicia_indisponivel(falha) -> None:
 
 def test_chat_configurado_exige_url_e_chave(monkeypatch) -> None:
     assert chat.chat_configurado()
+    monkeypatch.setenv("LITELLM_API_KEY", "   ")
+    assert not chat.chat_configurado()
     monkeypatch.delenv("LITELLM_API_KEY")
     assert not chat.chat_configurado()
 
 
-def test_tenta_de_novo_uma_vez_quando_o_proxy_esta_acordando() -> None:
-    proxy = ProxyFalso(httpx.Response(503, text="App port is not ready"), _resposta_texto("Oi!"))
+def test_tenta_de_novo_quando_o_proxy_esta_acordando() -> None:
+    proxy = ProxyFalso(
+        httpx.Response(503, text="App port is not ready"),
+        httpx.Response(502, text="Bad Gateway"),
+        _resposta_texto("Oi!"),
+    )
 
     assert _responder(proxy) == "Oi!"
-    assert len(proxy.requisicoes) == 2
+    assert len(proxy.requisicoes) == 3

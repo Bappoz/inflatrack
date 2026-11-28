@@ -11,6 +11,7 @@ from web.backend import app as auth_app
 @pytest.fixture(autouse=True)
 def user_store(monkeypatch):
     saved = []
+    auth_app._reset_chat_rate_limit()
     monkeypatch.setattr(auth_app, "check_user_store", lambda: None)
     monkeypatch.setattr(auth_app, "save_user", lambda **values: saved.append(values))
     return saved
@@ -424,6 +425,7 @@ def test_dashboard_reads_the_published_locality_from_supabase(monkeypatch) -> No
         return {"latest_month": "2026-09-01", "kpis": {"ipca_12m_pct": 4.5}}
 
     monkeypatch.setattr(auth_app.publicacao, "dashboard", ler)
+    monkeypatch.setattr(auth_app.publicacao, "grafico", lambda consultar, id_grafico: [])
 
     client = TestClient(auth_app.app)
     client.cookies.set("inflatrack_access_token", "test-access-token")
@@ -657,3 +659,148 @@ def test_chat_exige_sessao() -> None:
     response = TestClient(auth_app.app).post("/chat", json={"message": "Oi"})
 
     assert response.status_code == 401
+
+
+def test_chat_aplica_rate_limit_por_usuario(monkeypatch) -> None:
+    monkeypatch.setenv("CHAT_RATE_LIMIT_PER_MIN", "2")
+    client, _ = _chat_logado(monkeypatch)
+
+    assert client.post("/chat", json={"message": "1"}).status_code == 200
+    assert client.post("/chat", json={"message": "2"}).status_code == 200
+    terceira = client.post("/chat", json={"message": "3"})
+    assert terceira.status_code == 429
+
+
+def test_sessao_expirada_apaga_cookies_para_evitar_loop(monkeypatch) -> None:
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+
+    class ExpiredClient:
+        def __init__(self, timeout: float) -> None:
+            pass
+
+        async def __aenter__(self) -> "ExpiredClient":
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def get(self, url: str, *, headers: dict[str, str]):
+            return httpx.Response(401, json={"msg": "expired"}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(auth_app.httpx, "AsyncClient", ExpiredClient)
+    client = TestClient(auth_app.app)
+    client.cookies.set("inflatrack_access_token", "expired-token")
+
+    response = client.get("/auth/me")
+
+    assert response.status_code == 401
+    set_cookies = response.headers.get_list("set-cookie")
+    assert any("inflatrack_access_token=" in c and "max-age=0" in c.lower() for c in set_cookies)
+    assert any("inflatrack_refresh_token=" in c and "max-age=0" in c.lower() for c in set_cookies)
+
+
+def test_cookie_secure_fica_ativo_por_padrao_na_vercel(monkeypatch) -> None:
+    monkeypatch.delenv("COOKIE_SECURE", raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    assert auth_app._cookie_secure() is True
+
+    monkeypatch.delenv("VERCEL", raising=False)
+    assert auth_app._cookie_secure() is False
+
+
+def test_reajuste_rejeita_uf_inexistente_na_validacao(monkeypatch) -> None:
+    mock_authenticated_user(monkeypatch)
+    client = TestClient(auth_app.app)
+    client.cookies.set("inflatrack_access_token", "test-access-token")
+
+    response = client.post(
+        "/reajuste",
+        json={"codigo_subitem": "1101002", "uf": "XX", "preco_atual": 10.0},
+    )
+
+    assert response.status_code == 422
+
+
+def test_refresh_concorrente_reutiliza_uma_unica_chamada_ao_supabase(monkeypatch) -> None:
+    import asyncio
+
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    chamadas = 0
+
+    class RefreshClient:
+        def __init__(self, timeout: float) -> None:
+            pass
+
+        async def __aenter__(self) -> "RefreshClient":
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def post(self, url: str, *, headers: dict[str, str], json: dict[str, object]):
+            nonlocal chamadas
+            chamadas += 1
+            await asyncio.sleep(0.05)
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "novo-access",
+                    "refresh_token": "novo-refresh",
+                    "expires_in": 3600,
+                    "user": {"id": "u1", "email": "ana@example.com"},
+                },
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(auth_app.httpx, "AsyncClient", RefreshClient)
+
+    async def rodar():
+        return await asyncio.gather(
+            auth_app._refresh_supabase_session(
+                "https://example.supabase.co", "sb_publishable_test", "refresh-unico"
+            ),
+            auth_app._refresh_supabase_session(
+                "https://example.supabase.co", "sb_publishable_test", "refresh-unico"
+            ),
+        )
+
+    s1, s2 = asyncio.run(rodar())
+    assert chamadas == 1
+    assert s1["access_token"] == "novo-access"
+    assert s2["access_token"] == "novo-access"
+
+
+def test_com_conexao_unica_abre_e_fecha_uma_so_conexao_para_varias_consultas(monkeypatch) -> None:
+    aberturas = 0
+    fechamentos = 0
+
+    class FakeResult:
+        def mappings(self) -> list[dict[str, int]]:
+            return [{"ok": 1}]
+
+    class FakeConnection:
+        def execute(self, statement, params):
+            return FakeResult()
+
+        def close(self) -> None:
+            nonlocal fechamentos
+            fechamentos += 1
+
+    class FakeEngine:
+        def connect(self) -> FakeConnection:
+            nonlocal aberturas
+            aberturas += 1
+            return FakeConnection()
+
+    monkeypatch.setattr(auth_app, "get_engine", lambda: FakeEngine())
+
+    def duas_consultas(consultar) -> list[dict[str, object]]:
+        return consultar("select 1", {}) + consultar("select 2", {})
+
+    resultado = auth_app._com_conexao_unica(duas_consultas)
+    assert resultado == [{"ok": 1}, {"ok": 1}]
+    assert aberturas == 1
+    assert fechamentos == 1

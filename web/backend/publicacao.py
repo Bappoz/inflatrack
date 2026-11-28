@@ -6,6 +6,7 @@ conexão é aberta (e para os testes trocarem o banco por respostas prontas). Ne
 gravado: o preço que o lojista informa entra só na conta (ADR 0004).
 """
 
+from collections import Counter
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -58,23 +59,30 @@ _COM_PREVISAO = (
 
 def _nomes_distintos(produtos: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Nomes repetidos ganham entre parênteses se são do consumo em casa ou fora dele."""
-    nomes = [p["nome"] for p in produtos]
+    contagem = Counter(p["nome"] for p in produtos)
     return [
         {**p, "nome": f"{p['nome']} ({_CONSUMO[p['codigo_subitem'][:2]]})"}
-        if nomes.count(p["nome"]) > 1 and p["codigo_subitem"][:2] in _CONSUMO
+        if contagem[p["nome"]] > 1 and p["codigo_subitem"][:2] in _CONSUMO
         else p
         for p in produtos
     ]
 
 
+def _escapar_like(texto: str) -> str:
+    return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def buscar_produto(consultar: Consultar, nome: str) -> list[dict[str, Any]]:
     """Até 10 subitens do IPCA com previsão cujo nome contém `nome` (ferramenta da Felicia)."""
+    termo = nome.strip()
+    if not termo:
+        return []
     return _nomes_distintos(
         consultar(
             "select codigo_subitem, nome, nome_grupo from subitem"
-            f" where nome ilike :nome and{_COM_PREVISAO}"
+            f" where nome ilike :nome escape '\\' and{_COM_PREVISAO}"
             " order by length(nome), nome limit 10",
-            {"nome": f"%{nome.strip()}%"},
+            {"nome": f"%{_escapar_like(termo)}%"},
         )
     )
 
