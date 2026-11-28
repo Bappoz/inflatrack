@@ -1,13 +1,15 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, Fragment, useEffect, useRef, useState } from "react";
 import { Send, X } from "lucide-react";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
 import { apiUrl } from "./dashboard/formato";
 
 // O servidor não guarda a conversa: cada pergunta leva as últimas mensagens como contexto.
 const HISTORICO_MAXIMO = 10;
 const TAMANHO_MAXIMO_HISTORICO = 4000;
+const ROTAS_PUBLICAS = new Set(["/login", "/cadastro"]);
 
 type ChatMessage = {
   role: "assistant" | "user";
@@ -15,6 +17,28 @@ type ChatMessage = {
   // Saudação e avisos de falha são só da tela; não vão para o modelo.
   local?: boolean;
 };
+
+const SAUDACAO_INICIAL: ChatMessage = {
+  role: "assistant",
+  text: "Olá! Sou a Felicia. Posso responder perguntas sobre os dados de inflação do InflaTrack.",
+  local: true,
+};
+
+function renderizarMensagem(texto: string) {
+  const linhas = texto.split("\n");
+  return linhas.map((linha, indiceLinha) => (
+    <Fragment key={indiceLinha}>
+      {linha.split(/(\*\*[^*]+\*\*)/g).map((trecho, indiceTrecho) =>
+        trecho.startsWith("**") && trecho.endsWith("**") && trecho.length > 4 ? (
+          <strong key={indiceTrecho}>{trecho.slice(2, -2)}</strong>
+        ) : (
+          <Fragment key={indiceTrecho}>{trecho}</Fragment>
+        ),
+      )}
+      {indiceLinha < linhas.length - 1 && <br />}
+    </Fragment>
+  ));
+}
 
 function historicoParaEnviar(messages: ChatMessage[]) {
   return messages
@@ -24,15 +48,15 @@ function historicoParaEnviar(messages: ChatMessage[]) {
 }
 
 export default function FeliciaChat() {
+  const pathname = usePathname();
+  if (ROTAS_PUBLICAS.has(pathname)) return null;
+  return <FeliciaChatInterno />;
+}
+
+function FeliciaChatInterno() {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: "assistant",
-      text: "Olá! Sou a Felicia. Posso responder perguntas sobre os dados de inflação do InflaTrack.",
-      local: true,
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([SAUDACAO_INICIAL]);
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -132,7 +156,7 @@ export default function FeliciaChat() {
                 className={`felicia-chat-message felicia-chat-message-${item.role}`}
                 key={`${item.role}-${index}`}
               >
-                {item.text}
+                {renderizarMensagem(item.text)}
               </div>
             ))}
           </div>

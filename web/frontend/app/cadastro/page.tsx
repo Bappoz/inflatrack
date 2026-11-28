@@ -23,15 +23,19 @@ export default function RegistrationPage() {
   const [imageUnavailable, setImageUnavailable] = useState(false);
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [cooldownSeconds, setCooldownSeconds] = useState(() => {
-    if (typeof window === "undefined") return 0;
-    const savedCooldown = Number(
-      window.sessionStorage.getItem("inflatrack_signup_cooldown") ?? "0",
-    );
-    return Number.isFinite(savedCooldown) && savedCooldown > 0
-      ? savedCooldown
-      : 0;
-  });
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const savedCooldown = Number(
+        window.sessionStorage.getItem("inflatrack_signup_cooldown") ?? "0",
+      );
+      if (Number.isFinite(savedCooldown) && savedCooldown > 0) {
+        setCooldownSeconds(savedCooldown);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -85,16 +89,16 @@ export default function RegistrationPage() {
         detail?: string | { msg?: string }[];
         confirmation_required?: boolean;
         retry_after_seconds?: number;
-      } = await response.json();
+      } | null = await response.json().catch(() => null);
 
       if (!response.ok) {
-        const detail = Array.isArray(result.detail)
+        const detail = Array.isArray(result?.detail)
           ? result.detail.map((error) => error.msg).filter(Boolean).join(" ")
-          : result.detail;
+          : result?.detail;
         const errorMessage = detail || "Não foi possível criar a conta. Tente novamente.";
         if (response.status === 429) {
-          const retryAfter = Number.isFinite(result.retry_after_seconds)
-            ? Math.max(1, Math.ceil(result.retry_after_seconds ?? 3600))
+          const retryAfter = Number.isFinite(result?.retry_after_seconds)
+            ? Math.max(1, Math.ceil(result?.retry_after_seconds ?? 3600))
             : Math.max(1, Number(response.headers.get("Retry-After")) || 3600);
           setCooldownSeconds(retryAfter);
           window.sessionStorage.setItem(
@@ -108,7 +112,7 @@ export default function RegistrationPage() {
       }
 
       toast.success(
-        result.confirmation_required
+        result?.confirmation_required
           ? "Conta criada. Confira seu e-mail e depois entre na sua conta."
           : "Conta criada com sucesso. Faça login para continuar.",
       );

@@ -38,16 +38,19 @@ export default function LoginPage() {
           password: formData.get("password"),
         }),
       });
-      const result: { detail?: string; nome?: string } = await response.json();
+      const result: { detail?: string; nome?: string } | null = await response
+        .json()
+        .catch(() => null);
 
       if (!response.ok) {
-        const errorMessage = result.detail ?? "Não foi possível entrar. Verifique suas credenciais.";
+        const errorMessage =
+          result?.detail ?? "Não foi possível entrar. Verifique suas credenciais.";
         setMessage(errorMessage);
         toast.error(errorMessage);
         return;
       }
 
-      toast.success(`Bem-vindo, ${result.nome ?? "de volta"}!`);
+      toast.success(`Bem-vindo, ${result?.nome ?? "de volta"}!`);
       router.replace("/");
     } catch {
       const errorMessage = "Não foi possível conectar ao serviço de autenticação.";
