@@ -4,7 +4,7 @@ Resposta à pergunta: o modelo prevê a variação de preço do mês seguinte me
 simples? Se não prever, não adianta usá-lo para recomendar reajuste ao lojista.
 
 O notebook completo, com o código e todas as tabelas, é o
-[`notebooks/avaliacao_modelos.ipynb`](https://github.com/Bappoz/inflatrack/blob/feat/modelo-reajuste/notebooks/avaliacao_modelos.ipynb).
+[`notebooks/avaliacao_modelos.ipynb`](https://github.com/Bappoz/inflatrack/blob/main/notebooks/avaliacao_modelos.ipynb).
 Para refazer: `just modelo-notebook`. Ele regrava o notebook e os gráficos desta página.
 
 ## Como foi medido
