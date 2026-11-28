@@ -1,88 +1,68 @@
 # Stack tecnológica e fronteiras da plataforma
 
-- **Status:** registro da stack em uso (atualizado após a Entrega 3) e das escolhas ainda propostas
+- **Status:** registro da stack em uso (atualizado na E4) e das pendências em aberto
 - **Data:** 2026-10-18
-- **Atualizado em:** 2026-11-09
+- **Atualizado em:** 2026-11-28
 
-> Esta página organiza as justificativas tecnológicas da arquitetura; não é um
-> ADR numerado. O plano de trabalho reserva o ADR 0004 para comparar mecanismos
-> de ingestão/CDC e registrar a escolha entre Delta Lake e Iceberg. Essas
-> decisões continuam pendentes.
+> Esta página organiza as justificativas tecnológicas de toda a plataforma (pipeline de dados,
+> modelagem preditiva e aplicação web). As decisões individuais formalizadas ficam nos ADRs
+> (`0001` a `0004` e o ADR de CDC × lote).
 
 ## Contexto
 
-O projeto combina duas cargas diferentes: séries públicas, ingeridas em lote e
-consultadas para análise, e dados próprios do lojista, que exigem transações e
-integridade. Também precisa rodar localmente com ferramentas livres, preservar
-respostas das fontes e permitir reprocessamento. Este registro explica a stack
-visível no repositório e distingue o que já roda do que ainda é plano. Na Entrega 3 entraram dbt, a cópia da Gold para o Postgres e o Metabase; ficam como plano a camada semântica e o modelo preditivo da Entrega 4.
+O InflaTrack combina três cargas com requisitos distintos:
+1. **Séries públicas analíticas**, ingeridas em lote, preservadas com histórico imutável e cruzadas em SQL para BI e previsão.
+2. **Dados operacionais e preços de produtos**, que exigem integridade relacional, transações e isolamento de privacidade (sem passar pelo Lakehouse, conforme o [ADR 0004](../adr/0004-preco-produto-so-relacional.md)).
+3. **Aplicação web pública com assistente de IA**, hospedada em ambiente serverless gratuito (Vercel + Supabase), desacoplada do ambiente local de processamento.
 
 ## Decisões em uso
 
+### Pipeline de dados e modelagem analítica
+
 | Tecnologia | Papel e justificativa | Estado e custo conhecido |
 |---|---|---|
-| **Python 3.12** | Linguagem comum para clientes HTTP, ingestão, tabelas Arrow/Delta e Dagster. Mantém as etapas no mesmo runtime e dá acesso às bibliotecas de dados usadas pelo projeto. | Em uso. Há `httpx` e `requests` nos clientes; os dois não representam uma decisão arquitetural distinta. Consolidar em `httpx` reduziria dependências, mas exige migração dos clientes BCB existentes. |
-| **PostgreSQL 16.4** | Banco transacional para lojista, produto, reajuste e referências com chaves estrangeiras. `CHECK`, `UNIQUE`, FK e transações protegem a escrita que altera preço. A equipe já trabalha com SQL/PostgreSQL e o serviço roda localmente no Compose. | Em uso. Além do OLTP, hospeda o schema `serie` (cópia pequena da Gold, lida pelo Metabase) e é lido por CDC lógico (`wal_level=logical`). Custa manter migrations e um serviço local; a análise multifonte continua no DuckDB. |
-| **DuckDB** | Banco analítico embarcado para consultas e tabelas de fontes públicas. SQL sobre o mesmo arquivo simplifica cruzamentos, sem administrar um servidor analítico separado para o volume atual. | Em uso. Arquivo único concentra o risco e permite apenas um processo escritor por vez; as cargas são serializadas. Ver [ADR 0002](../adr/0002-duckdb-unico.md). |
-| **Delta Lake sobre Parquet** | Formato Bronze por fonte. Parquet é colunar e interoperável; o log Delta registra commits e versões. Com hashes e chaves implementados na ingestão, as cargas podem ser reexecutadas sem duplicação e revisões ficam rastreáveis. A resposta original de cada coleta fica na tabela `<fonte>_resposta` do próprio Delta, com o SHA-256 do corpo. | Em uso em todas as fontes, em `data/parquet/<fonte>/`. A coleta do salário mínimo ainda grava o HTML em `data/raw/dieese/` e um Parquet legado em `data/parquet/dieese/`, que o loader das tabelas da E1 lê. O projeto não deve chamar toda Bronze de Parquet simples. |
-| **PyArrow** | Formato de intercâmbio entre DataFrames, tabelas Arrow, Delta Lake e leitores analíticos. Evita criar um formato privado para cada ingestão. | Em uso como dependência e ponte entre essas APIs. |
-| **SciPy** | Distribuições estatísticas testadas: o SPI-3 (índice de seca da OMM) ajusta uma gama à chuva de 3 meses e converte a probabilidade em quantil da normal (`scipy.stats.gamma` e `scipy.stats.norm`). Escrever a gama incompleta à mão seria código numérico sem teste de referência. | Em uso desde 2026-11-12, só em `src/inflatrack/common/spi.py`, chamado pelo modelo Python do dbt `int_clima__spi_mensal` (o SQL do DuckDB não tem a gama). Deve servir também ao modelo preditivo da E4. |
-| **pandas** | Estrutura tabular usada pelos clientes e ingestores para tipagem e conversão de payloads. Facilita transformar respostas heterogêneas em lotes consistentes. | Em uso. Não é requisito para consultas no DuckDB e pode ser reduzido se uma carga futura operar diretamente em Arrow. |
-| **Dagster** | Orquestra ativos de dados, dependências, retries e partições. A unidade “dado que precisa estar atualizado” corresponde ao pipeline; a interface local também permite backfill e histórico das execuções. | Em uso: coletas, cargas no DuckDB, modelos do dbt (`dagster-dbt`), cópia para o Postgres e *asset checks* de frescura de todas as fontes. O pool `duckdb_writer` limita a um escritor por vez, o que reduz o paralelismo de escrita. |
-| **Docker Compose** | Sobe PostgreSQL e ferramentas locais com volumes e migrations, sem exigir serviço hospedado ou custo de infraestrutura. | Em uso. É ambiente de desenvolvimento, não uma configuração de alta disponibilidade para produção. |
-| **uv + just** | `uv` sincroniza o ambiente a partir de `pyproject.toml`/`uv.lock`; `just` fornece nomes curtos e estáveis para os fluxos de execução. | Em uso. Dependem de Python e das ferramentas locais indicadas no onboarding. |
-| **MkDocs Material** | Publica documentação versionada como site estático e executa build estrito para encontrar links inválidos. | Em uso, com publicação no GitHub Pages. |
-| **psycopg + python-dotenv** | `psycopg` conecta os ingestores ao PostgreSQL; `python-dotenv` carrega a chave da Alpha Vantage sem gravar o segredo no código. | Em uso como dependências de integração e configuração. |
-| **Ruff + pytest + Dagster Webserver** | Ruff padroniza e analisa o Python; pytest cobre ingestão, orquestração e integração com o Postgres; Dagster Webserver fornece a interface local de execução. | Ferramentas de desenvolvimento e operação local, não componentes de armazenamento. |
-| **Adminer** | Interface web opcional para inspecionar o PostgreSQL durante o desenvolvimento. | Em uso via perfil `tools` do Docker Compose; não participa do runtime da aplicação. |
-| **dbt-core + dbt-duckdb** | Modelos SQL versionados, dependências explícitas, testes e linhagem para transformar Bronze em Silver e Gold. Mantém as regras analíticas fora dos ingestores Python. | Em uso desde a E3: Silver em `dbt/models/staging` e `intermediate`, Gold em `marts` (com SCD tipo 2 da cesta e do preço do lojista) e 230 testes (2026-11-09). Exige `dbt parse` para atualizar o manifest que o Dagster lê. Um modelo é Python (`int_clima__spi_mensal`, com SciPy): o dbt-duckdb o roda no mesmo processo e grava como tabela. |
-| **Metabase** | Painel das perguntas do lojista sem escrever código de interface. Lê só o schema `serie` do Postgres e nunca o arquivo do DuckDB, porque uma conexão aberta nele trava o dbt e os loaders. | Em uso via perfil `bi` do Docker Compose. O painel (7 perguntas) é recriado do Git com `just metabase-painel`. Isolamento por lojista (RLS) fica para a E4. |
+| **Python 3.12** | Runtime único para clientes HTTP, ingestão Delta, loaders, CDC, predição, Dagster e backend web. | Em uso. Clientes ainda misturam `httpx` e `requests` (consolidar em `httpx` é melhoria opcional). |
+| **PostgreSQL 16.4** | Banco relacional local (`migrations/0001..0007`) com 3 schemas: `public` (OLTP do lojista + referência IPCA), `serie` (vitrine `UNLOGGED` lida pelo Metabase) e `atacado` (preços de atacadista). Roda com `wal_level=logical` para o CDC (`pgoutput`). | Em uso via Docker Compose. RLS por lojista em `public`/`serie` ainda pendente. |
+| **DuckDB** | Banco analítico embarcado (`data/duckdb/inflatrack.duckdb`) com schemas `bronze`, `silver` e `gold` ([ADR 0002](../adr/0002-duckdb-unico.md)). Permite `JOIN` multifonte sem operar servidor OLAP separado. | Em uso. Aceita um único processo escritor por vez; serializado pelo pool `duckdb_writer` no Dagster. |
+| **Delta Lake sobre Parquet** | Formato da camada Bronze em `data/parquet/<fonte>/`. Registra commits/versões sobre Parquet e guarda o payload bruto com SHA-256 em `<fonte>_resposta`. | Em uso em todas as fontes. Artefatos legados `.html.gz`/`.parquet` sobram apenas no salário mínimo por compatibilidade E1. |
+| **PyArrow + pandas** | Intercâmbio tabular entre coletores, Delta Lake, DuckDB e treino do modelo. | Em uso. |
+| **dbt-core + dbt-duckdb** | 34 modelos versionados (`staging`, `intermediate`, `marts` com SCD2 e `predicao`), 7 seeds, 2 macros e testes analíticos de unicidade, integridade e negócio. | Em uso. Dois modelos rodam em Python dentro do processo dbt (`int_clima__spi_mensal.py` e `fct_previsao_subitem.py`). Exige `dbt parse` após mudar `.yml`. |
+| **Dagster + dagster-dbt** | Orquestração orientada a ativos: 16 jobs, 14 agendamentos, partições (mês no SIDRA, ano no PIB), *retry* com backoff, pool `duckdb_writer` e 12 *asset checks* de frescura/volume. | Em uso. 4 agendamentos (SIDRA + `dashboard_job`) iniciam ativos; os demais iniciam desligados para proteger cotas externas. |
+| **SciPy** | Cálculo do índice de seca SPI-3 (`scipy.stats.gamma` e `scipy.stats.norm`) em `src/inflatrack/common/spi.py`. | Em uso em `int_clima__spi_mensal.py`. |
+| **XGBoost + Jupyter + Matplotlib** | Avaliação *walk-forward* (36 meses, 478 subitens × 17 praças em `notebooks/`) e previsão mensal em produção (`gold.fct_previsao_subitem`, XGBoost único sem clima). | Em uso desde a E4 (`pyproject.toml`). |
+| **Metabase** | Painéis internos versionados em `scripts/sql/metabase/` (`painel.toml` e `painel_clima.toml`). Lê apenas `serie` no Postgres local com usuário somente-leitura (`metabase_leitor`). | Em uso via perfil `bi` do Docker Compose (`just painel-up`). |
 
-## Decisões planejadas, ainda não adotadas
+### Aplicação web, publicação e assistente (E4)
 
-| Tecnologia proposta | Por que aparece na arquitetura | Situação |
+| Tecnologia | Papel e justificativa | Estado e custo conhecido |
 |---|---|---|
-| **Camada semântica no dbt** | Métricas das perguntas de gestão (por exemplo, perda de poder de compra desde 2006) definidas uma vez no dbt e lidas pelo painel, em vez de calculadas em cada consulta. | Planejada para a E4 (`dbt/models/semantic/`). Hoje a P2 e a P3 fazem um cálculo leve no próprio SQL. |
-| **XGBoost / LightGBM** | Modelo preditivo da recomendação de reajuste, com validação *walk-forward*. | Planejado para a E4 (`src/inflatrack/predicao/`); não consta nas dependências. |
-| **Jupyter + scikit-learn + MLflow** | Notebooks para exploração e MLflow para registrar parâmetros, métricas e artefatos dos experimentos. | Proposta da arquitetura inicial; o `PLAN_E3_E4.md` não os menciona. Só adotar quando houver experimento reproduzível para rastrear. |
+| **Supabase (Auth + Postgres)** | Banco gerenciado de produção do site: autentica usuários (`auth.users` sincronizado com `public.users`) e armazena as 6 tabelas pré-calculadas publicadas pelo pipeline local (`003` e `004`). | Em uso. Publicação transacional via `just publicar-site` (`prepare_threshold=None` para compatibilidade com o transaction pooler). |
+| **FastAPI + SQLAlchemy + psycopg 3** | API REST leve em `web/backend/` (auth por cookies `HttpOnly`, dashboard, simulador de reajuste, destaques e `/chat`). Sem dependência do pacote `inflatrack`. | Em produção na Vercel (`web/backend/vercel.json`). Usa `NullPool` para serverless. |
+| **Next.js 16 + React 19 + Tailwind v4 + Recharts** | Interface web do lojista em `web/frontend/`: login, cadastro, dashboard em 4 abas, simulador de reajuste e chat da Felícia. Faz rewrite `/api/* → BACKEND_URL` para manter cookies no mesmo domínio. | Em produção na Vercel ([inflatrack.vercel.app](https://inflatrack.vercel.app/)). |
+| **Proxy LiteLLM (via `httpx`)** | Assistente conversacional **Felícia** chamando `/v1/chat/completions` (formato OpenAI, modelo padrão `gpt-5.4-mini`) com laço de até 5 rodadas de ferramentas e histórico das 10 últimas mensagens mantido no navegador. | Em produção. Substituiu Google ADK + biblioteca `litellm` (~245 MB) para caber em serverless e eliminar estado em memória. |
 
-## Alternativas e critérios
+### Ferramental de engenharia e documentação
 
-- **PostgreSQL também para análise:** rejeitado para a carga analítica atual porque
-  exigiria colocar as séries de referência e o OLTP no mesmo serviço e não
-  oferece a mesma simplicidade de arquivo analítico local. PostgreSQL continua
-  sendo a escolha correta para reajustes e integridade transacional.
-- **DuckDB também para transações:** rejeitado porque o arquivo analítico tem
-  escritor serializado e não é a fronteira adequada para alterações concorrentes
-  de preço e cadastro.
-- **Parquet simples para toda a Bronze:** não registra commits e versões como o
-  log Delta. A idempotência continua dependendo dos hashes e das chaves da
-  ingestão; Parquet é o formato físico, enquanto Delta Lake organiza as tabelas
-  e o log de transações.
-- **Streamlit + Plotly para o painel:** previstos na arquitetura inicial, mas o plano da E3 adotou o
-  Metabase, que lê só o Postgres (`serie`) e dispensa uma aplicação de interface própria.
-- **Airflow no lugar de Dagster:** não escolhido porque o pipeline é descrito
-  por ativos de dados, com partições e backfills. O projeto não precisa hoje de
-  um serviço separado para rotinas operacionais genéricas.
-- **Um serviço hospedado para desenvolvimento:** não escolhido porque a
-  disciplina exige stack livre e execução em Docker Compose local.
+| Tecnologia | Papel | Estado |
+|---|---|---|
+| **Docker Compose + Adminer** | Postgres local, Metabase e inspeção visual (`just db-ui`). | Em uso (ambiente local). |
+| **uv + just + Ruff + pytest** | Ambiente reproduzível (`uv.lock`), comandos canônicos (`justfile`), lint/formatação e testes em pirâmide. | Em uso. |
+| **MkDocs Material** | Site estático de documentação no GitHub Pages com validação `--strict`. | Em uso (`.github/workflows/docs.yml`). |
 
-## Consequências
+## Itens planejados ainda pendentes
 
-- O núcleo pode ser desenvolvido e executado localmente e usa ferramentas
-  compatíveis com dados em lote e SQL.
-- PostgreSQL e DuckDB têm fronteiras diferentes: escrita transacional e análise
-  multifonte, respectivamente. Não se deve duplicar essas responsabilidades sem
-  uma necessidade medida.
-- Delta Lake dá histórico e commits na Bronze, mas traz uma dependência e uma
-  camada operacional além de arquivos Parquet simples.
-- A arquitetura da E3 está implementada de ponta a ponta (Bronze, Silver, Gold, `serie` e
-  Metabase). A camada semântica e o modelo preditivo permanecem planejados para a E4. O status
-  deve ser atualizado quando forem instalados e validados no repositório.
+| Item | Por que aparece no plano | Situação atual |
+|---|---|---|
+| **Camada semântica no dbt (`dbt/models/semantic/`)** | Centralizar fórmulas das perguntas de gestão (`gold.sem_*`) fora dos `.sql` do Metabase. | Pendente (`dbt/models/semantic/` contém apenas `.gitkeep`). |
+| **RLS por lojista no Postgres local** | Isolar linhas por `id_lojista` em `public.*` e `serie.fct_reajuste_lojista`. | Pendente (papéis criados na `0005`; políticas RLS no Postgres local ainda não aplicadas). |
+| **Governança / LGPD (`docs/governanca/`) e CI (`.github/workflows/ci.yml`)** | Formalizar catálogo/linhagem/LGPD e rodar testes automaticamente em PRs. | Pendente. |
 
-## Gatilhos de revisão
+## Alternativas consideradas e descartadas
 
-Revisar se a carga precisar de alta disponibilidade, escrita analítica
-concorrente, operação hospedada, ou se a implementação da camada semântica e do modelo
-preditivo mostrar que as escolhas planejadas não atendem ao fluxo real. A adoção de cada
-tecnologia planejada requer código, dependências versionadas e evidência de uso.
+- **Google ADK + biblioteca `litellm` no backend:** descartados na preparação do deploy na Vercel pelo tamanho instalado (~245 MB) e pelo `InMemorySessionService` incompatível com serverless; substituídos por chamadas diretas via `httpx` ao proxy LiteLLM com histórico no navegador.
+- **`public.recomendacao_reajuste` local + `pgvector`:** substituídos na E4 pela publicação de `previsao_subitem` no Supabase + tradução em R$ sob demanda no site/Felícia (sem gravar preços do lojista) e busca por texto + sinônimos na Felícia.
+- **MLflow:** não adotado; a reprodutibilidade da avaliação preditiva foi mantida com notebooks versionados (`notebooks/`) executados via `just modelo-notebook` e gráficos exportados em `docs/assets/e4/`.
+- **Streamlit + Plotly:** descartados em favor de **Metabase** (BI interno) e **Next.js + Recharts** (aplicação web para o lojista).
+- **Airflow no lugar de Dagster:** não escolhido porque o pipeline é orientado a ativos de dados, partições e frescura.
+- **Debezium + Kafka para CDC:** descartados pelo overhead operacional e de memória (limite de 2 GB no Compose) frente ao volume baixo do OLTP — ver [ADR CDC × lote](../adr/cdc-vs-lote.md).
+- **Conectar Metabase ou site ao arquivo DuckDB:** rejeitado porque qualquer leitor externo trava escritas do dbt e dos loaders no DuckDB ([ADR 0002](../adr/0002-duckdb-unico.md)).

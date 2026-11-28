@@ -8,19 +8,19 @@ Esta página documenta o catálogo de perguntas de negócio que o **InflaTrack**
 
 ## Catálogo de Consultas
 
-| Nº | Consulta em português | Quem pergunta | Frequência | Tipo | Onde aparece |
-|---|---|---|---|---|---|
-| **1** | Qual foi a inflação acumulada do meu setor nos últimos 12 meses, para eu embasar o reajuste? | Lojista | ~5 / dia (por lojista) | Pontual | Tela inicial do lojista (card principal) |
-| **2** | Em quais meses do ano historicamente ocorrem os maiores picos de inflação nos produtos que eu comercializo? | Lojista | ~1 / dia | Agregada | Relatório de sazonalidade |
-| **3** | Como a inflação acumulada de 2006 até hoje impactou o poder de compra da categoria que eu vendo? | Lojista | < 1 / dia | Agregada | Relatório "Poder de Compra" |
-| **4** | Qual a diferença entre a inflação geral e a da minha região nos últimos 5 anos, para eu planejar expansão ou preço local? | Lojista | ~1 / dia | Agregada | Tela de comparação regional / mapa |
-| **5** | Qual taxa de reajuste mínima devo aplicar aos meus produtos para não perder margem em relação ao IPCA do último ano? | Lojista | ~10 / dia | Pontual (gera escrita) | Tela de sugestão de reajuste e botão "aplicar reajuste" |
-| **6** | Como a alta do Dólar no último semestre impactou a inflação (IPCA) dos produtos importados do meu setor? | Lojista / Analista | ~5 / dia | Agregada | Relatório "Impacto Cambial" |
-| **7** | Qual a relação entre meses de seca (baixa precipitação/clima extremo) e os picos de inflação nos produtos agrícolas que eu vendo? | Lojista (Setor Alimentício) | ~2 / dia | Agregada | Painel "Sazonalidade Climática" |
-| **8** | A inflação atual está ocorrendo num período de aquecimento econômico (PIB em alta) ou em recessão? | Planejamento Estratégico | < 1 / dia(análise trimestral) | Agregada | Relatório de Contexto Macroeconômico |
-| **9** | Com a Selic atual, compensa eu repassar a inflação agora para o cliente, ou o custo de oportunidade (juros) compensa absorver a margem temporariamente? | Lojista (Gestor Financeiro) | ~10 / dia | Pontual (cálculo rápido) | Ferramenta "Simulador de Repasse vs Rendimento" |
-| **10** | Qual é a correlação matemática entre os picos do Dólar (volatilidade intraday) e o encarecimento imediato da cesta de produtos importados que eu vendo? | Algoritmo / Lojista | ~1 / dia | Agregada | Ferramenta "Simulador de Repasse Cambial" |
-| **11** | Considerando o aperto monetário (alta da Selic) nos últimos 3 meses, as vendas do meu setor retraíram a ponto de eu ter que absorver parte da inflação em vez de repassar ao cliente? | Planejamento Estratégico | < 5 / dia  (Acesso esporádico para planejamento mensal) | Agregada | Relatório de Contexto Macroeconômico |
+| Nº | Consulta em português | Quem pergunta | Frequência | Tipo | Onde aparece | Status atual |
+|---|---|---|---|---|---|---|
+| **1** | Qual foi a inflação acumulada do meu setor nos últimos 12 meses, para eu embasar o reajuste? | Lojista | ~5 / dia (por lojista) | Pontual | Tela inicial do lojista (card principal) | **Atendida** (Metabase `p1`, Site aba Visão geral, Felícia) |
+| **2** | Em quais meses do ano historicamente ocorrem os maiores picos de inflação nos produtos que eu comercializo? | Lojista | ~1 / dia | Agregada | Relatório de sazonalidade | **Atendida** (Metabase `p2`, Site aba Relatórios) |
+| **3** | Como a inflação acumulada de 2006 até hoje impactou o poder de compra da categoria que eu vendo? | Lojista | < 1 / dia | Agregada | Relatório "Poder de Compra" | **Atendida para índice geral + salário mínimo** (Metabase `p3_*`, Site aba Relatórios) |
+| **4** | Qual a diferença entre a inflação geral e a da minha região nos últimos 5 anos, para eu planejar expansão ou preço local? | Lojista | ~1 / dia | Agregada | Tela de comparação regional / mapa | **Atendida** (Metabase `p4_*`, Site aba Praças e Relatórios, Felícia) |
+| **5** | Qual taxa de reajuste mínima devo aplicar aos meus produtos para não perder margem em relação ao IPCA do último ano? | Lojista | ~10 / dia | Pontual (gera escrita no OLTP; cálculo sob demanda no site) | Tela de sugestão de reajuste / simulador de produtos | **Atendida** (Metabase `p5` com base local fictícia; Site aba Produtos e Felícia com previsão XGBoost sem gravar preço — ADR 0004) |
+| **6** | Como a alta do Dólar no último semestre impactou a inflação (IPCA) dos produtos importados do meu setor? | Lojista / Analista | ~5 / dia | Agregada | Relatório "Impacto Cambial" | **Parcial na Gold** (`fct_macroeconomia_mensal` + `fct_inflacao_mensal`; não há flag de "importados" por subitem nem tela dedicada) |
+| **7** | Qual a relação entre meses de seca (baixa precipitação/clima extremo) e os picos de inflação nos produtos agrícolas que eu vendo? | Lojista (Setor Alimentício) | ~2 / dia | Agregada | Painel "Sazonalidade Climática" | **Atendida no Metabase** (`painel_clima.toml`: `clima_c4`, `clima_c6`, `fct_clima_mensal`, `fct_clima_polo_mensal`, `fct_enso_mensal`) |
+| **8** | A inflação atual está ocorrendo num período de aquecimento econômico (PIB em alta) ou em recessão? | Planejamento Estratégico | < 1 / dia (análise trimestral) | Agregada | Relatório de Contexto Macroeconômico | **Parcial na Silver** (`silver.int_pib__mensal` disponível; sem fato própria na Gold nem gráfico no painel) |
+| **9** | Com a Selic atual, compensa eu repassar a inflação agora para o cliente, ou o custo de oportunidade (juros) compensa absorver a margem temporariamente? | Lojista (Gestor Financeiro) | ~10 / dia | Pontual (cálculo rápido) | Ferramenta "Simulador de Repasse vs Rendimento" | **Base na Gold** (`fct_macroeconomia_mensal` traz `juro_real_12m_pct`; sem tela de simulador dedicada) |
+| **10** | Qual é a correlação matemática entre os picos do Dólar (volatilidade intraday) e o encarecimento imediato da cesta de produtos importados que eu vendo? | Algoritmo / Lojista | ~1 / dia | Agregada | Ferramenta "Simulador de Repasse Cambial" | **Adaptada ao grão mensal** (`int_macroeconomia__mensal` calcula volatilidade mensal do dólar PTAX; não há volatilidade intraday nem vendas diárias) |
+| **11** | Considerando o aperto monetário (alta da Selic) nos últimos 3 meses, as vendas do meu setor retraíram a ponto de eu ter que absorver parte da inflação em vez de repassar ao cliente? | Planejamento Estratégico | < 5 / dia (Acesso esporádico para planejamento mensal) | Agregada | Relatório de Contexto Macroeconômico | **Base na Gold local** (`fct_reajuste_lojista` + `fct_macroeconomia_mensal`; depende de dados reais de vendas do lojista) |
 
 ---
 

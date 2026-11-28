@@ -1,56 +1,57 @@
 # Contrato das Etapas
 
-Cada etapa do pipeline respondida na mesma grade: de onde vem, para onde vai, o que é feito no caminho, quando roda, quanto custa atrasar e como a Squad descobre que quebrou.
+Cada etapa do pipeline respondida na mesma grade: de onde vem, para onde vai, o que é feito no caminho, quando roda, quanto custa atrasar e como a Squad detecta falhas.
 
-São sete etapas. Elas estão desenhadas em [Fluxo de Dados](../arquitetura/fluxoDados.md) e executadas pelo [Dagster](orquestracao.md).
+São oito etapas. O percurso geral está em [Fluxo de Dados](../arquitetura/fluxoDados.md), a orquestração em [Orquestração (Dagster)](orquestracao.md) e a camada web em [Aplicação Web e Felícia](../arquitetura/aplicacaoWeb.md).
 
 | # | Etapa | Status |
 |---|---|---|
-| **E1** | Extração e aterrissagem (Raw) | Em uso (Dagster) |
-| **E2** | Materialização Bronze (Delta) | Em uso (Dagster) |
-| **E3** | Silver (dbt) | Em uso (Dagster) |
-| **E4** | Gold (dbt marts) | Em uso (Dagster) |
-| **E5** | Matriz de treino e modelos | Planejado |
-| **E6** | Publicação para o painel | Em uso (`serie_postgres` e Metabase) |
-| **E7** | Referência e transacional (Postgres) | Em uso |
+| **T1** | Extração e resposta original (Raw no Delta) | **Em uso** (Dagster) |
+| **T2** | Materialização Bronze (Delta → `bronze.*` DuckDB) | **Em uso** (Dagster) |
+| **T3** | Silver (`dbt`: `staging` + `intermediate` mensal) | **Em uso** (Dagster) |
+| **T4** | Gold (`dbt`: `marts` com SCD2) | **Em uso** (Dagster) |
+| **T5** | Previsão mensal (XGBoost em `gold.fct_previsao_subitem`) | **Em uso** (`predicao_job` / `just previsao`) |
+| **T6** | Vitrine BI local (`serie` no Postgres → Metabase) | **Em uso** (`serie_postgres` / `dashboard_serie_postgres`) |
+| **T7** | Publicação Web (Supabase → Site Vercel + Felícia) | **Em produção** (`site_supabase` / `just publicar-site`) |
+| **T8** | Operacional e Atacado (Postgres `public` + `atacado` + CDC) | **Em uso** (`migrations/0001..0007`) |
 
 ---
 
 ## Origem, destino e ferramenta
 
-| # | Origem | Destino | Ferramenta prevista |
+| # | Origem | Destino | Ferramenta |
 |---|---|---|---|
-| E1 | 6 APIs externas: SIDRA/IBGE, BCB (Olinda e SGS), Alpha Vantage, Banco Mundial, DIEESE (HTML), INMET | `data/raw/<fonte>/*.json.gz` \| `*.html.gz` | Python (`httpx`, `requests`) + Dagster |
-| E2 | Resposta original (Raw) | `data/parquet/<fonte>/` (tabelas Delta) | `pandas`, `pyarrow`, `deltalake` + Dagster |
-| E3 | Tabelas `bronze.*` no DuckDB (espelho do Delta) | Schema `silver` no DuckDB | dbt-duckdb (`models/staging/` e `models/intermediate/`) |
-| E4 | Schema `silver` | Schema `gold` no DuckDB | dbt-duckdb (`models/marts/`) |
-| E5 | Schema `gold` | Modelo treinado + métricas | XGBoost / LightGBM (plano da E4) |
-| E6 | Schema `gold` | Schema `serie` no PostgreSQL | Dagster (`serie_postgres`) → Metabase |
-| E7 | SIDRA/IBGE + escrita do lojista na aplicação | PostgreSQL 16 (referência do IPCA + transacional) | Python + `psycopg`, migrations SQL |
+| **T1** | 8 provedores públicos (SIDRA/IBGE, BCB Olinda/SGS, Alpha Vantage, World Bank, DIEESE HTML, INMET API/BDMEP, Open-Meteo, NOAA) | Tabelas `<fonte>_resposta` no Delta (`data/parquet/<fonte>/`) | Python (`httpx`, `requests`, `deltalake`) + Dagster |
+| **T2** | Payloads de T1 + WAL lógico do Postgres (`public`) | Tabelas Delta extraídas (`data/parquet/<fonte>/`) → `bronze.*` no DuckDB | `pandas`, `pyarrow`, `deltalake`, `loaders/load_*.py`, `cdc/transacional.py` |
+| **T3** | `bronze.*` no DuckDB | Schema `silver` no DuckDB (`stg_*`, `int_*`, incluindo `int_clima__spi_mensal.py`) | `dbt-duckdb` + SciPy |
+| **T4** | Schema `silver` | Schema `gold` no DuckDB (`dim_*`, `fct_*`) | `dbt-duckdb` (`models/marts/`) |
+| **T5** | Schema `gold` (`fct_inflacao_mensal`, `fct_macroeconomia_mensal`, etc.) | `gold.fct_previsao_subitem` no DuckDB | `dbt-duckdb` Python (`fct_previsao_subitem.py`) + XGBoost |
+| **T6** | Schema `gold` | Schema `serie` (`UNLOGGED`) no PostgreSQL local → Metabase | `reverse_etl/exportar_serie.py` + `scripts/metabase_painel.py` |
+| **T7** | Schema `gold` (DuckDB) + `serie` (Postgres local) | 6 tabelas no Supabase → API FastAPI + Frontend Next.js + Felícia | `reverse_etl/publicar_site.py` (`site_supabase`) + Vercel |
+| **T8** | SIDRA/IBGE + escrita do lojista + CSV de atacadista | PostgreSQL local (`public` e `atacado`) | `psycopg`, migrations SQL (`0001`–`0007`), `atacado/importar_tabela.py` |
 
 ## Transformações e modo de execução
 
 | # | Transformações aplicadas | ETL ou ELT | Lote ou contínuo | Frequência |
 |---|---|---|---|---|
-| E1 | **Nenhuma.** Grava o payload exatamente como veio, só comprimido | — (só Extract + Load) | Lote | Diária (BCB, Alpha Vantage, INMET) · Mensal (IPCA, DIEESE) · Trimestral (PIB) · Anual (PIB da China) |
-| E2 | Parsing, tipagem, acréscimo de `data_ingestao` e procedência | **ELT** — carrega cru e transforma depois | Lote | Igual à E1 (mesmo asset dispara) |
-| E3 | Limpar, validar, deduplicar, normalizar unidade, agregar ao grão mensal (as séries diárias entram só com os dias publicados), resolver chaves | **ELT** | Lote | Disparada pelo *upstream* (E2) |
-| E4 | Juntar as 8 fontes, agregar por período e cesta, calcular métricas derivadas e dimensão de variação lenta | **ELT** | Lote | Disparada pelo *upstream* (E3) |
-| E5 | Montar janelas temporais, *lags*, normalização de features, divisão treino/teste | **ELT** | Lote | Sob demanda (reexperimentação) |
-| E6 | Nenhuma transformação — cópia consistente, para não disputar o escritor único do DuckDB | — | Lote | Após cada materialização da Gold |
-| E7 | Validar, deduplicar e resolver FK `produto.codigo_subitem_ipca`; escrita do reajuste é transacional | **ETL** na referência · escrita transacional no lojista | Lote (referência) · Contínuo (escrita do lojista) | Mensal (referência) · A cada operação (lojista) |
-
-!!! note "Por que ELT no analítico e ETL no transacional"
-    No analítico, guardar o cru custa pouco (gzip comprime ~18× no SIDRA) e permite reprocessar uma regra errada sem chamar a API de novo. No transacional, o dado precisa estar válido **antes** de entrar: uma FK quebrada derruba a aplicação do reajuste.
+| **T1** | **Nenhuma.** Grava payload exato com hash SHA-256 (`id_resposta`) | Extract + Load | Lote | Diária (BCB, Alpha Vantage, INMET, Open-Meteo), semanal (NOAA), mensal (IPCA, DIEESE, WB), trimestral (PIB) |
+| **T2** | Parsing, tipagem, preservação de marcadores (`valor` nulo + `valor_bruto`), metadados `_fonte`/`_ingerido_em`; pseudonimização HMAC do CNPJ no CDC | **ELT** | Lote (horário no CDC) | Igual à T1 |
+| **T3** | Limpeza, deduplicação de revisões, de-para de estações/polos, agregação mensal (`YYYY-MM-01`), médias móveis, anomalias e SPI-3 | **ELT** | Lote | Disparada pelo *upstream* (`analitico_job` / `dashboard_job`) |
+| **T4** | Esquema estrela multifonte, SCD Tipo 2 (`dim_cesta_ipca_scd2`, `dim_produto_preco_scd2`), cálculo de juro real e salário real | **ELT** | Lote | Disparada por T3 |
+| **T5** | Engenharia de features sem vazamento, treino do XGBoost único multi-praça, previsão de `t+1` e erro típico dos últimos 12 meses | **ELT / ML** | Lote | Mensal (dia 14 às 11h no `predicao_job`, ~5 min) |
+| **T6** | Nenhuma transformação — cópia transacional `UNLOGGED` para isolar o escritor do DuckDB | — | Lote | Diária (`dashboard_job` às 20h30) ou completa (`analitico_job`) |
+| **T7** | Serialização JSON dos dashboards por praça e dos gráficos; validação anti-preço (ADR 0004) e recusa de tabelas vazias; reescrita atômica | **Reverse ETL** | Lote | Ao final de `dashboard_job` e `predicao_job` |
+| **T8** | Validação de FKs e restrições `CHECK`/`UNIQUE`; triggers de imutabilidade no histórico | **ETL** / Transacional | Lote (referência/atacado) · Contínuo (lojista) | Mensal (IPCA), diário (atacado), sob demanda (lojista) |
 
 ## Operação: atraso, responsável e detecção de falha
 
-| # | Custo de 1 hora de atraso | Responsável na equipe | Como a equipe sabe que falhou |
+| # | Custo de 1 hora de atraso | Responsável | Como a equipe descobre que falhou |
 |---|---|---|---|
-| E1 | **Baixo.** Séries oficiais são mensais ou diárias com defasagem; 1 h não muda nenhuma decisão. *Exceção:* Alpha Vantage tem cota de 25 requisições/dia — atrasar para depois da cota empurra a coleta para o dia seguinte | Trilha de Ingestão | Código de saída ≠ 0 (erro HTTP, payload inesperado, resposta vazia — que **não** é tratada como sucesso); no Dagster, asset não materializado + alerta de frescor |
-| E2 | **Baixo.** Só atrasa o que vem depois; o Raw já está salvo e o reprocesso é local | Trilha de Ingestão | Exceção de parsing/esquema encerra o asset; Parquet ausente na partição |
-| E3 | **Baixo→Médio.** A Gold e o painel ficam com o dado anterior; o rótulo de data em tela deixa isso explícito | Trilha Analítica (dbt) | `dbt test` falha (unicidade, não-nulo, integridade referencial, volume, distribuição) e interrompe o *downstream* |
-| E4 | **Médio.** É a camada que o lojista consulta: reajuste sugerido fica desatualizado por uma janela | Trilha Analítica (dbt) | `dbt test` nos *marts* + asset da Gold sem materializar no Dagster |
-| E5 | **Nenhum.** Etapa de experimentação, fora do caminho crítico | Trilha de Machine Learning | Execução não registrada no MLflow; métrica abaixo do baseline anotado |
-| E6 | **Médio.** O painel continua no ar com a cópia anterior, porém desatualizada | Trilha de Produto / Painel | Painel exibe em tela a data do último dado carregado — divergência é visível sem ferramenta |
-| E7 | **Alto na escrita do lojista** (um reajuste que não grava é operação perdida) · **Baixo na referência** (mensal) | Trilha de Plataforma | Erro de transação retornado à aplicação; `just verificar-carga` confere o volume por fonte contra o esperado |
+| **T1** | **Baixo.** Séries oficiais são diárias ou mensais. *Exceção:* cota diária da Alpha Vantage (25 req./dia) | Trilha de Ingestão | Código de saída ≠ 0; asset vermelho no Dagster; 12 *asset checks* de frescura/volume (`checks.py`) |
+| **T2** | **Baixo.** Raw já está salvo no Delta e reprocesso é local | Trilha de Ingestão | Exceção de esquema/parsing derruba o asset; `just bronze-*-checar` |
+| **T3** | **Baixo→Médio.** Gold e vitrines ficam com a versão anterior | Trilha Analítica (dbt) | `dbt test` falha (unicidade, não nulo, integridade, faixas) e interrompe o *downstream* |
+| **T4** | **Médio.** Métricas oficiais ficam defasadas em uma janela | Trilha Analítica (dbt) | `dbt test` nos *marts* + status do asset no Dagster |
+| **T5** | **Baixo.** A previsão é mensal e o site mantém a última publicação válida | Trilha de Predição | `assert_fct_previsao_subitem_chave_unica` e `assert_fct_previsao_subitem_valida` no dbt |
+| **T6** | **Médio.** Metabase continua exibindo a cópia anterior | Trilha de BI / Plataforma | Erro na transação de `exportar_serie.py`; data do último mês visível nos painéis |
+| **T7** | **Médio.** Em falha, a transação faz rollback e o site continua no ar com a publicação anterior | Trilha Web / Plataforma | Erro em `site_supabase` / `publicar_site.py` (recusa tabela vazia ou coluna de preço); `Último mês` visível no site |
+| **T8** | **Alto na escrita do lojista**; **baixo** na carga mensal/atacado | Trilha de Plataforma | Erro transacional/constraint no Postgres; `just verificar-carga` |

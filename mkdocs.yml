@@ -5,6 +5,12 @@ repo_name: Bappoz/inflatrack
 repo_url: https://github.com/Bappoz/inflatrack
 edit_uri: edit/main/docs/
 
+# Documentos internos de trabalho (handoffs e planos de sessão) permanecem no repositório,
+# mas ficam fora do site publicado para evitar páginas órfãs no build estrito.
+exclude_docs: |
+  handoff/
+  superpowers/
+
 theme:
   name: material
   language: pt-BR
@@ -61,14 +67,15 @@ nav:
     - Consultas do Sistema: visaoGeral/consultas.md
     - Onboarding: visaoGeral/onboarding.md
     - Cronograma: visaoGeral/cronograma.md
-  - Arquitetura: 
+  - Arquitetura:
     - Visão Geral: arquitetura/visaoGeral.md
     - Stack Tecnológica: arquitetura/stackTecnologica.md
     - Fluxo de Dados: arquitetura/fluxoDados.md
     - Arquitetura Medallion: arquitetura/arquiteturaMedallion.md
     - Componentes: arquitetura/componentes.md
-    - Fonte Dados:
-      - Tabela fontes: arquitetura/fonteDados.md
+    - Aplicação Web e Felícia: arquitetura/aplicacaoWeb.md
+    - Fontes de Dados:
+      - Catálogo de Fontes: arquitetura/fonteDados.md
       - IPCA/INPC (SIDRA): fontes/sidra.md
       - Commodities e Energia: fontes/commodities.md
       - Dólar Comercial (BCB/Olinda): fontes/dolar.md
@@ -78,18 +85,20 @@ nav:
       - PIB dos EUA (World Bank): fontes/pib_usa.md
       - PIB da Rússia (World Bank): fontes/pib_russia.md
       - Salário Mínimo (DIEESE): fontes/salario_minimo.md
-      - Dados do Clima (INMET): fontes/clima.md
+      - Dados do Clima (INMET + Open-Meteo): fontes/clima.md
       - El Niño / La Niña (RONI, NOAA): fontes/enso.md
-    - ADR 0001 (Modelagem da origem): arquitetura.md
-    - ADR 0002 (DuckDB único): adr/0002-duckdb-unico.md
-    - ADR 0003 (Séries macro diárias): adr/0003-bcb-macro.md
-    - ADR 0004 (Preço de produto só no relacional): adr/0004-preco-produto-so-relacional.md
-    - ADR (a numerar) CDC x lote: adr/cdc-vs-lote.md
-  - Pipeline de Dados:
+    - Decisões de Arquitetura (ADRs):
+      - ADR 0001 (Modelagem da origem): arquitetura.md
+      - ADR 0002 (DuckDB único): adr/0002-duckdb-unico.md
+      - ADR 0003 (Séries macro diárias): adr/0003-bcb-macro.md
+      - ADR 0004 (Preço de produto só no relacional): adr/0004-preco-produto-so-relacional.md
+      - ADR (a numerar) CDC x lote: adr/cdc-vs-lote.md
+  - Pipeline e Operação:
     - Orquestração (Dagster): pipeline/orquestracao.md
     - Contrato das Etapas: pipeline/contratoEtapas.md
     - Como rodar (Commodities): como_rodar/cr_commodities.md
     - Como publicar no site (Supabase): como_rodar/publicar_site.md
+    - Deploy do site (Vercel + Supabase): como_rodar/deploy_vercel.md
   - Dicionário de Dados:
     - Visão Geral: dicionario/dicionario.md
     - IPCA/INPC (SIDRA): dicionario/sidra.md
@@ -102,8 +111,9 @@ nav:
     - PIB dos EUA (World Bank): dicionario/pib_usa.md
     - PIB da Rússia (World Bank): dicionario/pib_russia.md
     - Salário Mínimo (DIEESE): dicionario/salario_minimo.md
-    - Dados do Clima (INMET): dicionario/clima.md
+    - Dados do Clima (INMET + Open-Meteo): dicionario/clima.md
     - El Niño / La Niña (RONI, NOAA): dicionario/enso.md
+    - Previsão e Site (Supabase): dicionario/supabase.md
   - Evidências:
     - E1 — IPCA/INPC (SIDRA): evidencias/evidencias.md
     - E1 — Macroeconomia: evidencias/evidencias_macro.md

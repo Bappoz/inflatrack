@@ -123,7 +123,8 @@ where p.codigo_localidade = 5300108 and p.codigo_subitem = '1101002';
 ## 6. Deixar automático (opcional)
 
 O `predicao_job` tem agendamento para todo **dia 14, às 11h**, depois da janela de divulgação do
-IPCA (dias 9 a 13). Como todos os agendamentos do projeto, ele nasce **desligado**. Para ligar:
+IPCA (dias 9 a 13). Assim como os demais agendamentos de fontes externas, ele nasce **desligado**
+(apenas os três agendamentos do SIDRA e o `dashboard_job` iniciam ativos). Para ligar:
 **Automation > predicao_job** na interface do Dagster. O computador com o Dagster precisa estar
 ligado nesse horário.
 

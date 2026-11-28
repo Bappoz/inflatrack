@@ -13,7 +13,7 @@ A série é obtida diretamente da API do SGS (`api.bcb.gov.br/dados/serie/bcdata
 !!! abstract "Decisão Arquitetural (ADR)"
     A série 11 é tratada como taxa efetiva **diária em percentual**, sem ser apresentada como taxa anualizada — a decisão está registrada no [ADR 0003](../adr/0003-bcb-macro.md), junto com o calendário civil preenchido por *forward fill* e a coluna `observado`. Isso importa porque a série 11 entrega o custo médio das operações compromissadas de um dia útil, e **não** a meta anual definida pelo Copom (série SGS 432): confundir as duas infla a taxa em duas ordens de magnitude.
 
-O cliente ([selic_sgs.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/selic_sgs.py)) aceita a janela via `dataInicial`/`dataFinal`, e o ingestor ([ingest_selic.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/ingest_selic.py)) recua 10 dias além do início pedido para garantir que exista uma cotação anterior disponível para o preenchimento do calendário.
+O cliente está em [clients/selic_sgs.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/clients/selic_sgs.py), a coleta Delta em [bronze/selic.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/bronze/selic.py) e a carga no DuckDB em [loaders/load_selic.py](https://github.com/Bappoz/inflatrack/blob/main/src/inflatrack/loaders/load_selic.py). Na trilha atual pós-E3, os dias úteis publicados são agregados mensalmente em `silver.int_macroeconomia__mensal` e cruzados com o IPCA em `gold.fct_macroeconomia_mensal`.
 
 ---
 
@@ -39,6 +39,9 @@ O cliente ([selic_sgs.py](https://github.com/Bappoz/inflatrack/blob/main/src/inf
 ---
 
 ## 2. Conjunto de Dados / Armazenamento
+
+!!! note "Estado atual (pós-E3)"
+    A tabela abaixo registra a caracterização original da E1. Desde a E3, não há mais `.json.gz` em `data/raw/bcb/` nem `selic_taxa` com `ffill`: a coleta grava **Delta Lake** em `data/parquet/selic/` (`resposta/` e `taxa_dia/`), espelhada em `bronze.selic_taxa`, transformada pelo dbt em `silver.stg_selic__taxa_diaria`, `silver.int_macroeconomia__mensal` e `gold.fct_macroeconomia_mensal` (copiada para `serie`).
 
 | Atributo | Resposta |
 | :--- | :--- |

@@ -1,12 +1,12 @@
 # E4 — Avaliação ampliada: todos os subitens, todas as praças
 
 Ponto de parada antes de prever e publicar para o site
-([design](https://github.com/Bappoz/inflatrack/blob/feat/aplicacao-modelo/docs/superpowers/specs/2026-11-19-aplicacao-modelo-supabase-design.md)).
+([design](https://github.com/Bappoz/inflatrack/blob/main/docs/superpowers/specs/2026-11-19-aplicacao-modelo-supabase-design.md)).
 A primeira avaliação ([E4 — modelos](avaliacao_modelos.md)) usou 45 subitens e só o Brasil.
 Esta usa **todos os 478 subitens do IPCA nas 17 localidades** (16 praças e o Brasil).
 
 O notebook completo é o
-[`notebooks/avaliacao_todas_pracas.ipynb`](https://github.com/Bappoz/inflatrack/blob/feat/aplicacao-modelo/notebooks/avaliacao_todas_pracas.ipynb).
+[`notebooks/avaliacao_todas_pracas.ipynb`](https://github.com/Bappoz/inflatrack/blob/main/notebooks/avaliacao_todas_pracas.ipynb).
 Para refazer: `just modelo-notebook`, que leva cerca de 8 minutos neste notebook.
 
 ## Como foi medido
@@ -56,5 +56,4 @@ regressão linear em 12 e ingênua em 8.
   bem.
 - **A escolha por subitem passa na regra de segurança:** ganha 31% da ingênua. Sobre o XGBoost
   sozinho, porém, o ganho é pequeno: cerca de 1% no MAE, e o RMSE fica um pouco pior.
-- **Decisão pendente do integrante:** usar a escolha por subitem, como está no design, ou o
-  XGBoost fixo, que é mais simples e quase igual.
+- **Decisão tomada na sequência:** adotar o **XGBoost fixo** (mais simples, com ganho praticamente igual ao da escolha por subitem), implementado em `gold.fct_previsao_subitem` e publicado direto da Gold para o Supabase (`just previsao` e `just publicar-site`).

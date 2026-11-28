@@ -2,80 +2,52 @@
 
 ## Contexto
 
-Tabela que recebe os dois indicadores anuais do PIB russo publicados pelo Banco Mundial (`NY.GDP.MKTP.KD.ZG` e `NY.GDP.MKTP.CD`, país `RUS`). Fica localizada em `data/duckdb/inflatrack.duckdb`, o mesmo banco analítico único das commodities, séries do Banco Central e do PIB da China/EUA — ver [ADR 0002](../adr/0002-duckdb-unico.md).
+Série anual do PIB da Rússia (`RUS`) extraída da API do Banco Mundial (`NY.GDP.MKTP.KD.ZG` e `NY.GDP.MKTP.CD`). Desde a E3, compartilha o pipeline unificado de PIB Internacional no `data/duckdb/inflatrack.duckdb` ([ADR 0002](../adr/0002-duckdb-unico.md)):
 
-Três decisões moldam o esquema:
-
-- **Uma tabela larga, sem dimensão.** Os dois indicadores viram duas colunas da mesma linha, sem necessidade de dimensão de indicador.
-- **`ano` é a chave, não uma data.** A série é anual e o Banco Mundial a publica como ano civil (`date: "2024"`).
-- **UPSERT por ano, com marca de carga.** `atualizado_em` registra quando a linha foi gravada pela última vez para registrar revisões do Banco Mundial.
+- **Bronze Delta:** `data/parquet/pib_russia/` (`resposta/` e `indicador/`), gravada por `src/inflatrack/bronze/pib_internacional.py` (`just bronze-pib-russia`)
+- **Bronze DuckDB:** `bronze.pib_internacional_indicador` (`src/inflatrack/loaders/load_pib_internacional.py`)
+- **Silver e Gold (`dbt`):** `silver.stg_pib_internacional__indicador` → **`gold.fct_pib_internacional_anual`** (`pais_iso3 = 'RUS'`)
 
 !!! info "Sem dado pessoal"
-    Agregado macroeconômico global, publicado por organismo multilateral. Nenhuma pessoa é identificável.
+    Agregado macroeconômico global publicado por organismo multilateral. Nenhuma pessoa é identificável.
 
 !!! warning "As duas colunas não são comparáveis entre si"
-    `crescimento_pib_pct` é real (volume, descontada a inflação) e `pib_usd` é nominal em dólar corrente. Para taxa de crescimento, use a coluna de crescimento; nunca a derive do nível.
+    `crescimento_pib_pct` é real (descontada a inflação) e `pib_nominal_usd` é nominal em dólar corrente.
 
-## Modelo Conceitual
+## Entidade na Gold (`gold.fct_pib_internacional_anual`)
 
-```mermaid
-erDiagram
-    pib_russia {
-        SMALLINT ano PK
-        DOUBLE crescimento_pib_pct
-        DOUBLE pib_usd
-        TIMESTAMP atualizado_em
-    }
-```
-
-Tabela única. Sem dimensão de localidade (só a Rússia) e sem dimensão de tempo (o ano é a própria chave).
-
-## Entidades
-
-### pib_russia
-
-Uma linha por ano civil. O histórico do Banco Mundial para a Rússia inicia por volta de 1989/1990.
+Uma linha por `(ano, pais_iso3)`. O histórico da Rússia inicia por volta de 1989/1990.
 
 | Campo | Tipo | Descrição |
 |---|---|---|
-| `ano` | SMALLINT (PK) | Ano civil de referência, do campo `date` da API |
-| `crescimento_pib_pct` | DOUBLE | Crescimento **real** do PIB no ano, em % (indicador `NY.GDP.MKTP.KD.ZG`). Nulo quando a API devolve `value: null` |
-| `pib_usd` | DOUBLE | PIB **nominal** em dólares correntes (indicador `NY.GDP.MKTP.CD`). Valor absoluto (ordem de grandeza de 10¹² USD). Nulo quando a API devolve `value: null` |
-| `atualizado_em` | TIMESTAMP | Quando a linha foi gravada ou atualizada pela última vez (`DEFAULT current_timestamp`) |
+| `ano` | INTEGER | Ano civil de referência |
+| `data_referencia` | DATE | Primeiro dia do ano (`YYYY-MM-01`) |
+| `pais_iso3` | VARCHAR | `'RUS'` |
+| `pais_nome` | VARCHAR | Nome do país |
+| `crescimento_pib_pct` | DECIMAL | Crescimento real anual do PIB em % (`NY.GDP.MKTP.KD.ZG`); anulável |
+| `pib_nominal_usd` | DECIMAL | PIB nominal em dólares correntes (`NY.GDP.MKTP.CD`); anulável |
 
-Chave primária `ano`.
-
-!!! danger "`NULL` indica ausência de dado publicado"
-    O ano mais recente pode retornar `value: null` na API. Preserva-se o nulo no banco e recomenda-se o uso de `WHERE crescimento_pib_pct IS NOT NULL` em cálculos agregados.
-
-## Views
-
-Nenhuma. O cruzamento com as demais séries é feito na própria consulta por `year(data_referencia) = ano`.
-
-## Camadas anteriores
-
-| Camada | Caminho | Formato |
-|---|---|---|
-| Bruta | `data/raw/pib_russia/NY.GDP.MKTP.KD.ZG.json.gz` e `.../NY.GDP.MKTP.CD.json.gz` | Resposta da API em gzip |
-| Transformada | `data/parquet/pib_russia/pib_russia.parquet` | Parquet único |
-
-## Exemplos de Uso
+## Exemplo de Uso (Gold)
 
 ```sql
--- PIB da Rússia x Preço Médio do Petróleo Brent
-select r.ano,
+-- PIB da Rússia x preço médio anual do Petróleo Brent (Silver)
+SELECT r.ano,
        r.crescimento_pib_pct,
-       avg(c.preco) filter (c.symbol = 'BRENT') as brent_medio_usd
-from pib_russia r
-join commodity_cotacao c on year(c.data_referencia) = r.ano
-where r.ano >= 2000
-group by r.ano, r.crescimento_pib_pct
-order by r.ano desc;
+       AVG(c.media) AS brent_medio_usd
+FROM gold.fct_pib_internacional_anual r
+JOIN silver.int_commodities__mensal c
+  ON YEAR(c.mes_referencia) = r.ano
+WHERE r.pais_iso3 = 'RUS'
+  AND c.symbol = 'BRENT'
+  AND r.ano >= 2000
+GROUP BY r.ano, r.crescimento_pib_pct
+ORDER BY r.ano DESC;
 ```
 
 ## Referências
 
 - [Crescimento do PIB (NY.GDP.MKTP.KD.ZG) — Rússia](https://data.worldbank.org/indicator/NY.GDP.MKTP.KD.ZG?locations=RU)
 - [PIB nominal em USD (NY.GDP.MKTP.CD) — Rússia](https://data.worldbank.org/indicator/NY.GDP.MKTP.CD?locations=RU)
+- Modelos dbt: `dbt/models/staging/pib_internacional/` e `dbt/models/marts/macro/fct_pib_internacional_anual.sql`
 - Caracterização da origem: [PIB da Rússia (World Bank)](../fontes/pib_russia.md)
 - Decisão do banco: [ADR 0002 — DuckDB único](../adr/0002-duckdb-unico.md)

@@ -37,8 +37,8 @@ Todas as séries temporais são obtidas diretamente da API do SIDRA/IBGE (`apisi
 
 O dado passa por duas camadas com natureza diferente (ELT: grava a resposta crua e só depois transforma dentro do banco), por isso cada resposta separa a **camada crua** do **banco relacional**.
 
-!!! note "Estado atual"
-    Descreve o que a entrega 1 implementou: JSON gzip em disco + PostgreSQL 16. Desde a entrega 2 o mesmo ingestor também grava a **Bronze em Delta** (`data/parquet/ipca/`), com a resposta inteira e todas as linhas; as colunas estão no [Dicionário](../dicionario/sidra.md#bronze-em-delta) e as medições em [Evidência E2](../evidencias/e2/ipca.md). O JSON gzip e a escrita direta no PostgreSQL saem na entrega 3.
+!!! note "Estado atual (pós-E3/E4)"
+    A tabela abaixo registra a caracterização da E1 (JSON gzip + PostgreSQL 16). Hoje o `.json.gz` foi substituído pela **Bronze em Delta Lake** (`data/parquet/ipca/`: `ipca_resposta`, `ipca_observacao`, `ipca_metadados`), gravada pelo módulo `src/inflatrack/bronze/ipca.py` junto com a carga relacional no PostgreSQL (`public.observacao` e `classificacao_versao`, com `valor numeric(28,13)` na migration `0004`). Na camada analítica, o loader carrega `bronze.*` no DuckDB, o dbt materializa `silver.int_ipca__mensal`, `gold.dim_cesta_ipca_scd2`, `gold.fct_inflacao_mensal` e `gold.fct_previsao_subitem`, que seguem para `serie` (Metabase) e para o Supabase (site e Felícia). Ver [Dicionário](../dicionario/sidra.md).
 
 | Atributo | Camada crua (`data/raw/ipca-inpc/`) | Banco relacional (tabela `observacao`) |
 | :--- | :--- | :--- |

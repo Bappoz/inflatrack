@@ -78,9 +78,7 @@ Dimensão de variação lenta (tipo 2): o nome e a posição que um código teve
 | `codigo_pai` | text (FK `classificacao`) | Pai na árvore naquela fonte |
 | `vigencia_inicio` / `vigencia_fim` | date | Janela de validade; `vigencia_fim` nulo = vigente |
 
-Uma linha por vigência (migration `0004`): renomear um subitem fecha a versão aberta e abre outra, e um índice único parcial garante no máximo uma aberta por `(codigo, id_fonte)`.
-
-Único por `(codigo, id_fonte)`.
+Uma linha por vigência (migration `0004`): renomear um subitem fecha a versão aberta e abre outra, e um índice único parcial (`classificacao_versao_vigencia_uk`) garante no máximo uma aberta por `(codigo, id_fonte)`.
 
 ### observacao
 
@@ -94,7 +92,7 @@ Tabela de fato: o valor de uma variável, para uma categoria, numa localidade, n
 | `codigo_localidade` | integer (FK `localidade`) | Localidade |
 | `codigo_variavel` | smallint (FK `variavel`) | Variável medida |
 | `mes_referencia` | date | Mês de referência, sempre no dia 1 |
-| `valor` | numeric(16,7) | Valor publicado; negativo é deflação |
+| `valor` | numeric(28,13) | Valor publicado (ampliado de `numeric(16,7)` na migration `0004` para não zerar o 1737 de 1979); negativo é deflação |
 | `ingerido_em` | timestamptz | Quando a linha foi carregada; desempata revisões do IBGE |
 
 Índices:

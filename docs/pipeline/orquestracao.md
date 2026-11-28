@@ -2,8 +2,8 @@
 
 O **Dagster** é o orquestrador do InflaTrack: é ele que decide *quando* cada pedaço do dado é produzido, *em que ordem* e *o que refazer* quando algo falha. Ele substitui o disparo manual das receitas do `justfile` sem mudar o código de ingestão — as receitas continuam existindo como caminho manual de emergência.
 
-!!! info "Status: em uso de ponta a ponta (E3)"
-    O código está em `orchestration/` e cobre a Bronze de todas as fontes, a Silver e a Gold do dbt (`dbt_assets.py`), a cópia da Gold para o `serie` do Postgres (`serie.py`) e os *asset checks* de frescura e volume de todas as fontes que chegam ao DuckDB (`checks.py`, [SLA por fonte](../evidencias/e3/sla_e_freshness.md)). Falta o ETL reverso da recomendação ao lojista (E4). A divisão de responsabilidades sustenta o [ADR 0002](../adr/0002-duckdb-unico.md) e os [Componentes](../arquitetura/componentes.md#dagster).
+!!! info "Status: em uso de ponta a ponta (E3 e E4)"
+    O código está em `orchestration/` e cobre a Bronze de todas as fontes, a importação relacional de atacado (`atacado.py`), a Silver e a Gold do dbt (`dbt_assets.py`), o modelo preditivo mensal (`fct_previsao_subitem`), a cópia da Gold para o `serie` do Postgres (`serie.py`), a publicação transacional no Supabase (`site.py`) e 12 *asset checks* de frescura e volume (`checks.py`, [SLA por fonte](../evidencias/e3/sla_e_freshness.md)). A divisão de responsabilidades sustenta o [ADR 0002](../adr/0002-duckdb-unico.md) e os [Componentes](../arquitetura/componentes.md#dagster-orchestration).
 
 ## Por que Dagster e não Airflow
 
@@ -52,7 +52,7 @@ Todo ativo que abre o DuckDB entra no pool `duckdb_writer` (um escritor por vez)
 | `predicao` | `fct_previsao_subitem` (modelo Python do dbt; XGBoost único, mês seguinte por praça e subitem) | DuckDB (`gold`) | `predicao.aplicacao` |
 | `site` | `site_supabase` (sem dependentes) | Supabase do site | `reverse_etl.publicar_site` |
 | `silver`, `gold` | modelos do dbt | DuckDB | `dbt build` (`dbt_assets.py`) |
-| `vitrine` | `serie_postgres` | Postgres (`serie`) | `reverse_etl.exportar_serie` |
+| `vitrine` | `serie_postgres` (todas as tabelas de `TABELAS`), `dashboard_serie_postgres` (4 tabelas centrais de inflação) | Postgres (`serie`) | `reverse_etl.exportar_serie` |
 
 ## Organização do código
 
@@ -62,16 +62,17 @@ orchestration/
 ├── assets/
 │   ├── comum.py            # pool duckdb_writer, retry de rede e a chamada do main(argv)
 │   ├── pib.py              # um módulo por fonte (modelo para as outras)
-│   ├── commodities.py, dolar.py, selic.py, salario_minimo.py, clima.py, pib_internacional.py
+│   ├── commodities.py, dolar.py, selic.py, salario_minimo.py, clima.py, enso.py, pib_internacional.py
 │   ├── ipca.py             # IPCA, INPC e número-índice, particionados por mês, e a carga no DuckDB
 │   ├── transacional.py     # CDC do banco do lojista e a carga no DuckDB
 │   ├── atacado.py          # preços do atacadista direto no Postgres (nunca na Bronze)
-│   ├── dbt_assets.py       # @dbt_assets: Silver e Gold, ligados às cargas pelo meta.dagster.asset_key
-│   ├── serie.py            # serie_postgres: cópia da Gold para o schema serie (Metabase)
-│   └── checks.py           # asset checks de frescura e volume
-├── partitions.py           # partições mensais do IPCA/INPC e a vigência de cada agregado
-├── schedules.py            # um job e um agendamento por grupo de ativos
-└── popular.py              # popular_banco_job: dispara todos os jobs de fonte numa máquina nova
+│   ├── dbt_assets.py       # @dbt_assets: Silver, Gold e Predição, ligados às cargas pelo meta.dagster.asset_key
+│   ├── serie.py            # serie_postgres e dashboard_serie_postgres: cópia da Gold para `serie`
+│   ├── site.py             # site_supabase: publicação transacional das 6 tabelas no Supabase
+│   └── checks.py           # 12 asset checks de frescura e volume
+├── partitions.py           # partições mensais do IPCA/INPC e anuais do PIB, e janela de releitura
+├── schedules.py            # 15 jobs de ativos e 14 agendamentos (4 ativos por padrão)
+└── popular.py              # popular_banco_job: dispara todos os 12 jobs de fonte numa máquina nova
 .dagster/dagster.yaml       # instância local: pool duckdb_writer com limite 1
 ```
 
@@ -89,9 +90,12 @@ Só o IPCA/INPC (por mês) e o PIB (por ano) são particionados. As demais fonte
 | Commodities (Alpha Vantage) | Diária | 1×/dia, respeitando a cota de 25 req./dia | Cota da API |
 | Clima (INMET + Open-Meteo) | Anual (pacote BDMEP por ano, desde 2006) | 1×/dia às 7h: catálogo pela API; medições só baixam o pacote que o INMET republicou (HEAD + manifesto); o provisório (Open-Meteo) relê do dia seguinte ao último oficial até ontem | O INMET republica o pacote do ano corrente cerca de 1×/mês; o Open-Meteo tem o dia anterior |
 | El Niño / La Niña (RONI, NOAA) | Mensal | 1×/semana, segunda às 9h (série inteira, detecta revisão) | Publicação do NOAA no começo do mês |
-| Salário mínimo (DIEESE) | Mensal | 1×/mês | Publicação do DIEESE |
-| PIB internacional (Banco Mundial) | — | 1×/mês, dia 1 (detecta revisão) | Revisões fora de calendário |
-| Gold de inflação e vitrine (`dashboard_job`) | — | 1×/dia às 20h30, depois do SIDRA | Dependência do dashboard |
+| Salário mínimo (DIEESE) | — | Dia 5 às 9h (desligado por padrão) | Publicação do DIEESE |
+| PIB internacional (Banco Mundial) | — | Dia 1 às 9h (desligado por padrão) | Revisões fora de calendário |
+| CDC Transacional (`transacional_job`) | — | De hora em hora (`0 * * * *`, desligado por padrão) | Captura contínua do WAL lógico |
+| Preços de Atacadista (`atacado_job`) | — | 1×/dia às 6h (desligado por padrão) | Importação idempotente de CSV |
+| Gold de inflação, vitrine e Supabase (`dashboard_job`) | — | 1×/dia às 20h30 (**ativo por padrão**) | Atualiza inflação na `serie` e publica no Supabase |
+| Previsão mensal e Supabase (`predicao_job`) | — | Dia 14 às 11h (desligado por padrão) | Roda `fct_previsao_subitem` e `site_supabase` após o IPCA |
 | Silver, Gold e vitrine de todas as fontes (`analitico_job`) | — | Manual | Consolidação analítica completa |
 
 Fontes com calendário irregular (o IBGE às vezes antecipa, o DIEESE não tem dia fixo) usam agendamento **tolerante**: roda todo dia da janela e o asset só materializa quando o dado novo aparece — mais barato que acertar a data exata.
@@ -113,7 +117,7 @@ just materializar macro_job # roda um job sem abrir a interface
 A partir da interface: materializar um ativo, selecionar um intervalo de partições para backfill (um intervalo do IPCA vira uma única execução, quebrada por agregado), ou inspecionar a última execução de cada ativo.
 
 !!! info "Atualização do dashboard"
-    Os schedules de IPCA, INPC e número-índice SIDRA, mais o `dashboard_job`, iniciam ativos. O job do dashboard atualiza apenas as quatro tabelas de inflação usadas pela home. Os schedules de commodities, macroeconomia e demais fontes continuam desligados para proteger cotas externas. Mantenha o Postgres no ar (`just up`) e o daemon Dagster ativo (`just orquestrador`).
+    Os schedules de IPCA, INPC e número-índice SIDRA, mais o `dashboard_job`, iniciam ativos (`DefaultScheduleStatus.RUNNING`). O `dashboard_job` atualiza as quatro tabelas de inflação na `serie` (`dashboard_serie_postgres`) e publica no Supabase (`site_supabase` — exige que `fct_salario_minimo_mensal` em `serie` e `fct_previsao_subitem` na Gold já existam). Os schedules de commodities, macroeconomia e demais fontes continuam desligados por padrão para proteger cotas externas. Mantenha o Postgres no ar (`just up`) e o daemon Dagster ativo (`just orquestrador`).
 
 ### Primeira execução numa máquina nova
 
@@ -133,7 +137,8 @@ O `dashboard_job` fica ativo diariamente às 20h30; os schedules SIDRA rodam nos
 
 Enquanto o IBGE não divulga o mês, o SIDRA responde com uma lista vazia. O mês é pulado sem gravar nada e a partição dele fica *pendente* (não materializada), então o agendamento pede de novo no dia seguinte; os outros meses do intervalo são materializados normalmente. A execução só fica vermelha quando **nenhum** mês do intervalo saiu (`nada de ... foi divulgado pela fonte ainda`), e sem retry, porque esperar 30 s não faz o IBGE publicar. Se o mês fosse marcado como carregado sem dado, os dias seguintes seriam pulados e o mês nunca entraria.
 
-## O que falta
+## Pontos de melhoria conhecidos
 
-1. ETL reverso da recomendação de reajuste para o banco do lojista (E4).
-2. Erros de esquema ainda são repetidos pelo retry: fora do "nada divulgado ainda" das coletas particionadas (que falha sem retry), os módulos de ingestão não distinguem erro de rede de erro de payload no código de saída.
+1. Erros de esquema ainda são repetidos pelo retry: fora do "nada divulgado ainda" das coletas particionadas (que falha sem retry), os módulos de ingestão não distinguem erro de rede de erro de payload no código de saída.
+2. Como `site_supabase` lê `serie.fct_salario_minimo_mensal` (tabela `UNLOGGED`) e `gold.fct_previsao_subitem`, o `dashboard_job` pressupõe que `analitico_job` e `predicao_job` (ou `just previsao`) já tenham rodado após qualquer reinício abrupto do Postgres.
+3. O `analitico_job` permanece manual (sem schedule em `schedules.py`); fontes fora do núcleo de inflação (clima, macro, salário mínimo, PIB, transacional) dependem de disparo manual para chegar à Gold/`serie`.

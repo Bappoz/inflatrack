@@ -2,56 +2,59 @@
 
 ## Visão Geral
 
-O dicionário do InflaTrack descreve os dados integrados em dois níveis complementares: uma **visão conceitual** aqui no MkDocs e a **implementação física** gerada pelo dbt docs.
+O dicionário do InflaTrack descreve os dados em dois níveis complementares: uma **visão conceitual e por domínio** aqui no MkDocs e o **esquema físico completo** gerado pelo dbt docs.
 
 | Nível | Onde | O que traz |
 |---|---|---|
-| **Conceitual (MkDocs)** | uma página por fonte | entidades, relacionamentos, exemplos de uso |
-| **Físico (dbt docs)** | `dbt docs generate` | colunas, tipos, testes e linhagem por model |
+| **Conceitual (MkDocs)** | uma página por domínio/fonte | entidades, chaves, decisões de modelagem e exemplos de uso |
+| **Físico (dbt docs)** | `uv run dbt docs generate` | colunas, tipos exatos, testes e grafo de linhagem de cada modelo |
 
 ## Organização por Camada
 
-O dado percorre quatro camadas ([Arquitetura Medallion](../arquitetura/arquiteturaMedallion.md)):
+O dado analítico percorre as camadas da [Arquitetura Medallion](../arquitetura/arquiteturaMedallion.md):
 
-1. **Raw** (`.json.gz` / `.html.gz`): resposta da origem, nunca reescrita
-2. **Bronze** (Parquet): payload parseado e tipado, ainda por fonte
-3. **Silver** (dbt-duckdb): limpeza, deduplicação e chaves resolvidas
-4. **Gold** (DuckDB): fatos, dimensões e features prontos para análise
+1. **Raw (Delta Lake `<fonte>_resposta`):** payload original da origem com SHA-256, imutável
+2. **Bronze (Delta Lake → DuckDB `bronze.*`):** dados extraídos e tipados por fonte, preservando marcadores e rastreabilidade
+3. **Silver (`dbt`, schema `silver.*`):** 12 views `stg_*` e 9 modelos `int_*` no grão mensal (`mes_referencia = YYYY-MM-01`)
+4. **Gold e Predição (`dbt`, schema `gold.*`):** 12 tabelas dimensionais/fato (com SCD Tipo 2) + `gold.fct_previsao_subitem` (XGBoost mensal)
 
-O **PostgreSQL** roda em paralelo, com o lado transacional do lojista.
+Em paralelo operam:
+- **PostgreSQL local:** `public` (OLTP do lojista + referência IPCA), `serie` (vitrine `UNLOGGED` lida pelo Metabase) e `atacado` (preços de atacadistas só no relacional — [ADR 0004](../adr/0004-preco-produto-so-relacional.md));
+- **Supabase (produção do site):** `public.users` + 6 tabelas publicadas atomicamente para o site na Vercel e a assistente Felícia.
 
 <div class="diagrama">
 --8<-- "docs/assets/diagramas/dicionario-visao-geral.svg"
 </div>
 
-## Fontes → Tabelas
+## Domínios e Tabelas
 
-| Fonte | Tabelas | Banco |
+| Domínio / Fonte | Principais tabelas e modelos atuais | Onde vive |
 |---|---|---|
-| [SIDRA/IBGE (IPCA e INPC)](sidra.md) | `fonte_agregado`, `variavel`, `localidade`, `classificacao`, `classificacao_versao`, `observacao` | PostgreSQL |
-| [Transacional (Lojista)](transacional.md) | `lojista`, `produto`, `reajuste` | PostgreSQL |
-| [PIB e Setores (SIDRA 1846)](pib.md) | `pib_setor`, `pib_valor` | DuckDB |
-| [PIB da China (World Bank)](pib_china.md) | `pib_china` | DuckDB |
-| [Macroeconomia (Dólar, Selic)](macroeconomia.md) | `dolar_cotacao`, `selic_taxa` | DuckDB |
-| [Commodities e Energia (Alpha Vantage)](commodities.md) | `commodity`, `commodity_cotacao` | DuckDB |
-| [Salário Mínimo (DIEESE)](salario_minimo.md) | `salario_minimo` | DuckDB |
-| [Dados do Clima (INMET)](clima.md) | `bronze.clima_estacao`, `bronze.clima_medicao`, `bronze.clima_medicao_provisoria`; Gold `fct_clima_mensal` e `fct_clima_polo_mensal` | DuckDB |
-| [El Niño / La Niña (RONI)](enso.md) | `bronze.enso_roni`; Gold `fct_enso_mensal` | DuckDB |
+| [SIDRA/IBGE (IPCA e INPC)](sidra.md) | `observacao`, `classificacao_versao`; `bronze.ipca_*`; `silver.int_ipca__mensal`; `gold.dim_cesta_ipca_scd2`, `gold.dim_localidade`, `gold.dim_calendario`, `gold.fct_inflacao_mensal` | Postgres (`public`, `serie`) + DuckDB |
+| [Transacional (Lojista)](transacional.md) | `lojista`, `produto`, `reajuste`, `reajuste_custo`, `venda_mensal`, `produto_preco_atual`; `bronze.transacional_mudanca` (CDC sem CNPJ); `gold.dim_produto_preco_scd2`, `gold.fct_reajuste_lojista` | Postgres (`public`, `serie`) + DuckDB |
+| [Preços de Atacadista](atacado.md) | `atacado.fornecedor`, `atacado.produto`, `atacado.preco`, `atacado.preco_atual` | Postgres local (`atacado` — só relacional) |
+| [Macroeconomia (Dólar e Selic)](macroeconomia.md) | `bronze.dolar_boletim`, `bronze.selic_taxa`; `silver.int_macroeconomia__mensal`; `gold.fct_macroeconomia_mensal` | DuckDB + Postgres (`serie`) |
+| [Commodities e Energia](commodities.md) | `bronze.commodities_cotacao`; `silver.stg_commodities__cotacao`, `silver.int_commodities__mensal`, `silver.seed_commodity_catalogo` | DuckDB |
+| [PIB e Setores (SIDRA 1846)](pib.md) | `bronze.pib_valor`; `silver.stg_pib__valor`, `silver.int_pib__mensal`, `silver.seed_pib_setor_catalogo` | DuckDB |
+| [PIB da China](pib_china.md), [EUA](pib_usa.md) e [Rússia](pib_russia.md) | `bronze.pib_internacional_indicador`; `silver.stg_pib_internacional__indicador`; `gold.fct_pib_internacional_anual` | DuckDB |
+| [Salário Mínimo (DIEESE)](salario_minimo.md) | `bronze.salario_minimo_mes`; `silver.int_salario_minimo__mensal`; `gold.fct_salario_minimo_mensal` | DuckDB + Postgres (`serie`) |
+| [Dados do Clima (INMET + Open-Meteo)](clima.md) | `bronze.clima_{estacao,medicao,medicao_provisoria}`; `silver.int_clima_{anomalia,spi}_mensal`; `gold.fct_clima_mensal`, `gold.fct_clima_polo_mensal` | DuckDB + Postgres (`serie`) |
+| [El Niño / La Niña (RONI)](enso.md) | `bronze.enso_roni`; `silver.stg_enso__roni`; `gold.fct_enso_mensal` | DuckDB + Postgres (`serie`) |
+| [Previsão e Publicação Web (Supabase)](supabase.md) | `gold.fct_previsao_subitem`; no Supabase: `public.users`, `previsao_subitem`, `subitem`, `uf_praca`, `resumo_subitem`, `painel_grafico`, `dashboard_localidade` | DuckDB (`gold`) + Supabase |
 
-A caracterização da origem (volume, frequência, restrições) fica em [Fonte de Dados](../arquitetura/fonteDados.md).
+A caracterização operacional das fontes (volume, frequência e restrições) fica em [Catálogo de Fontes](../arquitetura/fonteDados.md).
 
 ## Dimensões Compartilhadas
 
-- **Tempo** — o mês de referência é a chave que junta IPCA, macroeconomia, PIB, salário mínimo e clima agregado
-- **Cesta do IPCA** — código do subitem com vigência de nome, resolvido por `classificacao_versao`
-- **Localidade** — praças medidas pelo IPCA, usadas para recorte regional
-
-## Exemplos de Uso (Gold)
-
-- **Variação do subitem por praça**: série mensal do IPCA por subitem e localidade, para sugerir reajuste por produto
-- **Features macro defasadas**: dólar, Selic e commodities em colunas por mês, alinhados ao alvo do modelo
-- **Clima × alimentos**: clima das praças (`fct_clima_mensal`) e dos polos agrícolas (`fct_clima_polo_mensal`), SPI-3 e El Niño / La Niña (`fct_enso_mensal`) cruzados com o subgrupo de Alimentação e Bebidas; regras de uso no treino na Seção 2.4 do `PLAN_E3_E4.md`
+- **Tempo (`gold.dim_calendario`)** — `mes_referencia` (1º dia do mês, `DATE 'YYYY-MM-01'`) é a chave que junta todas as fontes mensais
+- **Cesta do IPCA (`gold.dim_cesta_ipca_scd2`)** — código natural do subitem com histórico SCD Tipo 2 de nomes, hierarquia e revisões de POF
+- **Localidade (`gold.dim_localidade`)** — Brasil + 16 regiões metropolitanas/capitais medidas pelo IPCA
 
 ## dbt docs
 
-O esquema físico completo — colunas, tipos, testes e linhagem de cada model — é gerado por `dbt docs generate` e servido por `dbt docs serve`.
+Para inspecionar o catálogo físico completo gerado a partir dos modelos e arquivos `_*__models.yml`:
+
+```bash
+uv run dbt docs generate
+uv run dbt docs serve
+```

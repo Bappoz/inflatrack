@@ -1,36 +1,54 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# InflaTrack Web Frontend (`web/frontend`)
 
-## Getting Started
+Interface web do InflaTrack construída com **Next.js 16.4 (App Router + Turbopack)**, **React 19**, **Tailwind CSS v4** e **Recharts**. Publicada em produção na Vercel em [https://inflatrack.vercel.app/](https://inflatrack.vercel.app/).
 
-First, run the development server:
+## Funcionalidades e rotas
+
+| Rota | Acesso | Descrição |
+|---|---|---|
+| `/login` | Pública | Autenticação via `POST /api/auth/login` (cookies `HttpOnly` no domínio do site) |
+| `/cadastro` | Pública | Criação de conta (`name`, `email`, `state` / UF, senha) via `POST /api/auth/register` |
+| `/` | Protegida (`proxy.ts`) | Dashboard do lojista em 4 abas: **Visão geral**, **Produtos** (simulador de reajuste e destaques de alta prevista), **Praças** (comparação regional de R$ 100 em 12 meses) e **Relatórios** (histórico IPCA/INPC, sazonalidade, poder de compra desde 2006 e salário mínimo real) |
+| Assistente **Felícia** | Chat flutuante (`felicia-chat.tsx`) | Conversa via `POST /api/chat`, mantendo o histórico das últimas 10 mensagens no navegador |
+
+## Como o frontend fala com a API
+
+O navegador sempre chama caminhos sob `/api/*` no próprio domínio (`apiUrl` em `app/dashboard/formato.tsx`), e o `rewrites()` em `next.config.ts` repassa `/api/:path*` para `BACKEND_URL` (padrão `http://localhost:8000`). Isso mantém os cookies `HttpOnly` no domínio do site, permitindo que `proxy.ts` valide a presença da sessão em `/` e evitando problemas de cookies entre domínios em produção.
+
+- `GET` de dashboard, produtos e destaques usam cache de 24 h em `localStorage` (`getComCache`), com botão de atualização manual que ignora o cache.
+- Os dados de inflação e previsão vêm do backend FastAPI (`web/backend/`), que lê exclusivamente o Supabase.
+
+## Variáveis de ambiente
+
+Copie [`web/frontend/.env.example`](.env.example) para `web/frontend/.env.local` se precisar sobrescrever o padrão local:
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `BACKEND_URL` | `http://localhost:8000` | Destino do rewrite `/api/:path*` (lida no **build**; na Vercel, refaça o deploy ao alterá-la) |
+| `NEXT_PUBLIC_API_URL` | `/api` | **Não** cadastre com outro domínio em produção, ou o fluxo de cookies de login quebra |
+
+## Executar localmente
+
+Requisitos: Node.js 20+ e o backend rodando em `http://localhost:8000` (ver [`web/backend/README.md`](../backend/README.md)).
 
 ```bash
+cd web/frontend
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Acesse [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Verificação e build
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+cd web/frontend
+npx next typegen      # gera os tipos de rotas do Next 16 (.next/types/) antes do tsc
+npx tsc --noEmit      # verificação de tipos TypeScript
+npm run lint          # ESLint
+npm run build         # build de produção (Turbopack)
+```
 
-## Learn More
+## Deploy
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Veja o passo a passo completo em [`docs/como_rodar/deploy_vercel.md`](../../docs/como_rodar/deploy_vercel.md).
