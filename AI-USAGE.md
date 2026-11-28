@@ -12,7 +12,7 @@ Exigido pela [Política de Uso de IA](https://unb-bd2.github.io/PlanoEnsino/) da
 
 | Integrante | Sessões | Período | Ferramentas |
 |---|---|---|---|
-| Lucas Zanetti | 7 | 2026-09-08 a 2026-11-08 | Claude Code (Opus 5.5) (4), Claude Code (Opus 5) (1), Codex (2) |
+| Lucas Zanetti | 10 | 2026-09-08 a 2026-11-28 | Claude Code (Opus 5.5) (4), Claude Code (Sonnet 5.5) (2), Claude Code (Opus 5) (1), Codex (2), Antigravity (1) |
 | João Pedro Lopes da Cruz | 28 | 2026-09-14 a 2026-11-26 | Claude Code (Opus 5) (8), Claude Code (Opus 5.5) (15), Claude Code (Sonnet 5) (1), Claude Code (Sonnet 5.5) (3), Antigravity (Gemini 3.1 Pro) (1) |
 | Artur Fernandes Galdino | 7 | 2026-09-25 a 2026-11-02 | Antigravity (Gemini 3.6 Flash) (1), Antigravity (Gemini 3.8 Flash) (6) |
 | Pedro Américo | 4 | 2026-09-25 a 2026-11-01 | Antigravity (Gemini 3.1 Pro) (3), Antigravity (Gemini 3.8 Flash) (1) |
@@ -82,6 +82,7 @@ Exigido pela [Política de Uso de IA](https://unb-bd2.github.io/PlanoEnsino/) da
 | 2026-11-09 | Johnnatan Salles | GitHub Copilot | Dashboard Dagster protegido por sessão Supabase e diagnóstico de login |
 | 2026-11-09 | Johnnatan Salles | GitHub Copilot | Diagnóstico, carga inicial Gold e schedule focado do dashboard |
 | 2026-11-09 | Johnnatan Salles | GitHub Copilot | Remoção do limite máximo de caracteres da senha |
+| 2026-11-28 | Lucas Andrade Zanetti | Antigravity | Revisão completa do projeto (E4), atualização de documentação (PR #26), correção de testes e bugs críticos (PR #27), governança/LGPD e CI (PR #28) |
 
 ---
 
@@ -351,6 +352,34 @@ separados e um PR.
 **Decisões que continuam sendo da Squad**
 - Marcar o ADR 0003 como superado pelo grão mensal ou reimplementar o calendário civil no dbt.
 - Estender o E2E (IPCA, lojista e isolamento) na E4.
+
+---
+
+### 2026-11-28 — Antigravity — revisão completa (E4), atualização de documentação, correções críticas, governança/LGPD e CI
+
+**O que a ferramenta fez**
+- Auditou toda a documentação e o código do repositório (pipeline de dados, orquestração Dagster, dbt, backend FastAPI, frontend Next.js e deploy em produção em `inflatrack.vercel.app`) para mapear o estado real da Entrega 4 e o que faltava.
+- **PR #26 (`docs/atualizar-documentacao-e4`):** atualizou 39 documentos existentes (READMEs, arquitetura, dicionários, fontes e guias operacionais), criou `docs/arquitetura/aplicacaoWeb.md` e `docs/dicionario/supabase.md`, e reorganizou `mkdocs.yml` (com `exclude_docs` para `handoff/` e `superpowers/`).
+- **PR #27 (`fix/testes-e-bugs-criticos`):** corrigiu os 3 testes quebrados na `main` (`test_dashboard_job_is_focused_and_scheduled`, `test_popular_cobre_todos_os_jobs` e `test_dashboard_reads_the_published_locality_from_supabase`) e resolveu bugs críticos:
+  - *Pipeline/CDC:* `fct_salario_minimo_mensal` em `TABELAS_DASHBOARD` e `dashboard_job`; agendamento do `analitico_job`; tratamento de `datetime`/`None` em `orchestration/assets/checks.py`; tags dinâmicas em `orchestration/popular.py`; proteção contra loop infinito em transação longa no CDC (`src/inflatrack/cdc/transacional.py`); suporte a `ds.Dataset` em `common/bronze.py`; `quote_plus` no DSN (`common/db.py`); serialização de `datetime` em `publicar_site.py`.
+  - *Backend web:* limpeza de cookies em sessão expirada (`_SessionExpiredError`), `_cookie_secure()` fail-safe na Vercel, coalescing de refresh concorrente (`_REFRESH_INFLIGHT`), revogação de sessão no logout com apenas `refresh_token`, reutilização de conexão única por requisição via `ContextVar` (`_com_conexao_unica`), rate limit por usuário em `/chat`, validação de `uf` contra `BrazilianState`, `extra="forbid"` + limite de senha no login, retentativas 502/503/504 e proteção contra prompt injection em `chat.py`, escape de curingas `ILIKE` em `publicacao.py` e `"maxDuration": 60` em `web/backend/vercel.json`.
+  - *Frontend web:* ocultação do chat da Felícia em `/login` e `/cadastro` com limpeza de estado ao desmontar, renderização segura de Markdown em React, separação de `/auth/me` do fetch do dashboard, troca IPCA/INPC sem refetch, limpeza de `inflatrack:*` no logout, sequenciamento de chamadas em `produtos.tsx`, normalização de acentos e correção de hidratação no cadastro.
+- **PR #28 (`feat/governanca-lgpd-e-ci`):** criou a documentação de Governança e LGPD (`docs/governanca/index.md`, `catalogo_e_linhagem.md`, `lgpd.md`, `controle_de_acesso.md`) adicionada ao `mkdocs.yml`, o workflow de CI `.github/workflows/ci.yml` (4 jobs paralelos) e o script `scripts/verificar_clone_limpo.sh`.
+
+**O que foi verificado e como**
+- `mkdocs build --strict`: passou sem erros nem páginas órfãs após PR #26 (1,09 s) e após PR #28 (1,24 s).
+- `ruff check src/ orchestration/ web/backend/ tests/`: 0 erros.
+- `dbt parse --quiet`: 0 erros.
+- `pytest tests/unit tests/orchestration -q`: 386 passaram, 0 falhas.
+- `uv run --with-requirements web/backend/requirements.txt --with pytest pytest web/backend/tests -q`: 91 passaram, 0 falhas.
+- Frontend (`web/frontend`): `npx next typegen`, `npx tsc --noEmit`, `npm run lint` e `npm run build` passaram sem erros.
+- Validação de `.github/workflows/ci.yml` via `yaml.safe_load`, sintaxe de `scripts/verificar_clone_limpo.sh` via `bash -n`, e verificação de conflito entre `main`, PR #26, PR #27 e PR #28 via `git merge-tree --write-tree` (0 conflitos).
+- Smoke test contra o deploy de produção (`https://inflatrack.vercel.app/`) validando login, dashboard, produtos, simulador de reajuste e resposta da Felícia.
+
+**O que NÃO foi verificado**
+- Testes de integração e E2E que dependem de PostgreSQL local e Docker rodando (`tests/integration/`, `tests/e2e/`) não foram executados nesta sessão.
+- Execução real do workflow `.github/workflows/ci.yml` nos runners do GitHub Actions (será validada automaticamente após o merge dos PRs na `main`).
+- Aplicação da migration de RLS por `id_lojista` no PostgreSQL local e propagação de `DELETE` de lojista em `int_transacional__mensal.sql` (documentados como plano de mitigação em `docs/governanca/`).
 
 ---
 
