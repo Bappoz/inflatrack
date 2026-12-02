@@ -62,7 +62,7 @@ trata só da camada analítica.
 | Volume inicial que motivou a decisão (2026-09-25) | 26.781 cotações de commodities + 2.806 valores do PIB | `docs/fontes/commodities.md` e `docs/fontes/pib.md` |
 | Carga unificada de fontes Delta → DuckDB (E3) | Dólar + Selic em ~0,22 s; PIB Internacional (396 linhas) em 0,18 s; idempotência 0 duplicatas | `tests/integration/test_bronze_*.py`, `docs/diario/artur.md` |
 | Concorrência com leitor externo (Metabase → DuckDB) | **Lock exclusivo bloqueia `dbt build` e loaders** mesmo com Metabase em modo somente leitura | Testado na prática em `2026-10-30`; mitigado com pool `duckdb_writer` e cópia para `serie` no Postgres ([ADR 0006](0006-disponibilizacao-e-etl-reverso.md)) |
-| Suíte analítica `dbt` sobre o arquivo único | 34 modelos (12 staging, 9 intermediate, 12 marts, 1 predição) + 307 testes compilados num só banco | `uv run dbt parse` / `just dbt-test` |
+| Suíte analítica `dbt` sobre o arquivo único | 36 modelos (12 staging, 9 intermediate, 12 marts, 2 semantic, 1 predição) + 337 testes compilados num só banco | `uv run dbt parse` / `just dbt-test` |
 
 ## Decisão
 

@@ -1,12 +1,12 @@
 # Stack tecnológica e fronteiras da plataforma
 
-- **Status:** registro da stack em uso (atualizado na E4) e das pendências em aberto
+- **Status:** registro da stack em uso (atualizado na E4)
 - **Data:** 2026-10-18
-- **Atualizado em:** 2026-11-28
+- **Atualizado em:** 2026-12-01
 
 > Esta página organiza as justificativas tecnológicas de toda a plataforma (pipeline de dados,
 > modelagem preditiva e aplicação web). As decisões individuais formalizadas ficam nos ADRs
-> (`0001` a `0004` e o ADR de CDC × lote).
+> (`0001` a `0006`).
 
 ## Contexto
 
@@ -22,11 +22,11 @@ O InflaTrack combina três cargas com requisitos distintos:
 | Tecnologia | Papel e justificativa | Estado e custo conhecido |
 |---|---|---|
 | **Python 3.12** | Runtime único para clientes HTTP, ingestão Delta, loaders, CDC, predição, Dagster e backend web. | Em uso. Clientes ainda misturam `httpx` e `requests` (consolidar em `httpx` é melhoria opcional). |
-| **PostgreSQL 16.4** | Banco relacional local (`migrations/0001..0007`) com 3 schemas: `public` (OLTP do lojista + referência IPCA), `serie` (vitrine `UNLOGGED` lida pelo Metabase) e `atacado` (preços de atacadista). Roda com `wal_level=logical` para o CDC (`pgoutput`). | Em uso via Docker Compose. RLS por lojista em `public`/`serie` ainda pendente. |
+| **PostgreSQL 16.4** | Banco relacional local (`migrations/0001..0008`) com 3 schemas: `public` (OLTP do lojista + referência IPCA), `serie` (vitrine `UNLOGGED` lida pelo Metabase, incluindo camada semântica) e `atacado` (preços de atacadista). Roda com `wal_level=logical` para o CDC (`pgoutput`). | Em uso via Docker Compose. RLS multi-tenant por `id_lojista` ativo em `serie.sem_recomendacao_reajuste` (`migrations/0008_serie_semantica.sql`). |
 | **DuckDB** | Banco analítico embarcado (`data/duckdb/inflatrack.duckdb`) com schemas `bronze`, `silver` e `gold` ([ADR 0002](../adr/0002-duckdb-unico.md)). Permite `JOIN` multifonte sem operar servidor OLAP separado. | Em uso. Aceita um único processo escritor por vez; serializado pelo pool `duckdb_writer` no Dagster. |
 | **Delta Lake sobre Parquet** | Formato da camada Bronze em `data/parquet/<fonte>/`. Registra commits/versões sobre Parquet e guarda o payload bruto com SHA-256 em `<fonte>_resposta`. | Em uso em todas as fontes. Artefatos legados `.html.gz`/`.parquet` sobram apenas no salário mínimo por compatibilidade E1. |
 | **PyArrow + pandas** | Intercâmbio tabular entre coletores, Delta Lake, DuckDB e treino do modelo. | Em uso. |
-| **dbt-core + dbt-duckdb** | 34 modelos versionados (`staging`, `intermediate`, `marts` com SCD2 e `predicao`), 7 seeds, 2 macros e testes analíticos de unicidade, integridade e negócio. | Em uso. Dois modelos rodam em Python dentro do processo dbt (`int_clima__spi_mensal.py` e `fct_previsao_subitem.py`). Exige `dbt parse` após mudar `.yml`. |
+| **dbt-core + dbt-duckdb** | 36 modelos versionados (`staging`, `intermediate`, `marts` com SCD2, `semantic` e `predicao`), 7 seeds, 2 macros e 337 testes analíticos de unicidade, integridade e negócio. | Em uso. Dois modelos rodam em Python dentro do processo dbt (`int_clima__spi_mensal.py` e `fct_previsao_subitem.py`). Exige `dbt parse` após mudar `.yml`. |
 | **Dagster + dagster-dbt** | Orquestração orientada a ativos: 16 jobs, 14 agendamentos, partições (mês no SIDRA, ano no PIB), *retry* com backoff, pool `duckdb_writer` e 12 *asset checks* de frescura/volume. | Em uso. 4 agendamentos (SIDRA + `dashboard_job`) iniciam ativos; os demais iniciam desligados para proteger cotas externas. |
 | **SciPy** | Cálculo do índice de seca SPI-3 (`scipy.stats.gamma` e `scipy.stats.norm`) em `src/inflatrack/common/spi.py`. | Em uso em `int_clima__spi_mensal.py`. |
 | **XGBoost + Jupyter + Matplotlib** | Avaliação *walk-forward* (36 meses, 478 subitens × 17 praças em `notebooks/`) e previsão mensal em produção (`gold.fct_previsao_subitem`, XGBoost único sem clima). | Em uso desde a E4 (`pyproject.toml`). |
@@ -49,13 +49,13 @@ O InflaTrack combina três cargas com requisitos distintos:
 | **uv + just + Ruff + pytest** | Ambiente reproduzível (`uv.lock`), comandos canônicos (`justfile`), lint/formatação e testes em pirâmide. | Em uso. |
 | **MkDocs Material** | Site estático de documentação no GitHub Pages com validação `--strict`. | Em uso (`.github/workflows/docs.yml`). |
 
-## Itens planejados ainda pendentes
+## Itens consolidados no fechamento da E4 e evoluções futuras
 
 | Item | Por que aparece no plano | Situação atual |
 |---|---|---|
-| **Camada semântica no dbt (`dbt/models/semantic/`)** | Centralizar fórmulas das perguntas de gestão (`gold.sem_*`) fora dos `.sql` do Metabase. | Pendente (`dbt/models/semantic/` contém apenas `.gitkeep`). |
-| **RLS por lojista no Postgres local** | Isolar linhas por `id_lojista` em `public.*` e `serie.fct_reajuste_lojista`. | Pendente (papéis criados na `0005`; políticas RLS no Postgres local ainda não aplicadas). |
-| **Governança / LGPD (`docs/governanca/`) e CI (`.github/workflows/ci.yml`)** | Formalizar catálogo/linhagem/LGPD e rodar testes automaticamente em PRs. | Pendente. |
+| **Camada semântica no dbt (`dbt/models/semantic/`)** | Centralizar fórmulas das perguntas de gestão (`gold.sem_*`) fora dos `.sql` do Metabase. | **Entregue** (`sem_metricas_inflacao` para P1–P4 e `sem_recomendacao_reajuste` para P5, com testes E2E em `tests/e2e/test_camada_semantica.py`). |
+| **RLS por lojista no Postgres local** | Isolar linhas por `id_lojista` para consumo multi-tenant na vitrine `serie`. | **Entregue na camada semântica** (`migrations/0008_serie_semantica.sql` com RLS ativo em `serie.sem_recomendacao_reajuste` para `lojista_app`). Extensão às tabelas brutas de `public.*` e `serie.fct_reajuste_lojista` fica como evolução futura caso aplicações multi-tenant passem a lê-las diretamente. |
+| **Governança / LGPD (`docs/governanca/`) e CI (`.github/workflows/ci.yml`)** | Formalizar catálogo/linhagem/LGPD e rodar testes automaticamente em PRs. | **Entregue** (`docs/governanca/`, `.github/workflows/ci.yml` com 4 jobs e `scripts/verificar_clone_limpo.sh`). |
 
 ## Alternativas consideradas e descartadas
 
