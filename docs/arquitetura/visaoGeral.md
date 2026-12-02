@@ -67,7 +67,8 @@ O racional completo e as alternativas consideradas estão em [Stack Tecnológica
 
 - [ADR 0001 — Origem insert-only e dimensão de vigência da cesta](../arquitetura.md) *(implementado na E3; benchmark B × C pendente)*
 - [ADR 0002 — Um único arquivo DuckDB para fontes analíticas](../adr/0002-duckdb-unico.md) *(adotado e em uso)*
-- [ADR 0003 — Calendário civil para séries diárias do BCB](../adr/0003-bcb-macro.md) *(em aberto: não usado na Silver mensal atual)*
+- [ADR 0003 — Calendário civil para séries diárias do BCB](../adr/0003-bcb-macro.md) *(substituído pelo grão mensal na E3)*
 - [ADR 0004 — Preço de produto fica só no banco relacional](../adr/0004-preco-produto-so-relacional.md) *(aceito e implementado na migration `0007`)*
-- [ADR (a numerar) — CDC lógico em vez de lote](../adr/cdc-vs-lote.md) *(adotado na E3)*
+- [ADR 0005 — CDC lógico em vez de lote](../adr/0005-cdc-vs-lote.md) *(aceito e adotado na E3)*
+- [ADR 0006 — Disponibilização e ETL reverso](../adr/0006-disponibilizacao-e-etl-reverso.md) *(aceito e implementado na E4)*
 - [Stack Tecnológica e Fronteiras](stackTecnologica.md) *(racional geral da plataforma)*

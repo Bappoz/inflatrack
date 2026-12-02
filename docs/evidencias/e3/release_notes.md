@@ -8,7 +8,7 @@ orquestrado pelo Dagster. O plano de origem é a Seção 5 do `PLAN_E3_E4.md`.
 
 | Frente | Entrega | Onde | PR |
 |---|---|---|---|
-| IPCA/INPC e lojista (Lucas) | Fusão da coleta em `bronze/ipca.py`; CDC lógico (`pgoutput`) do banco do lojista sem CNPJ; Silver mensal; SCD2 da cesta e do preço/custo; `fct_inflacao_mensal` e `fct_reajuste_lojista`; vitrine `serie` (migration `0005`) e EXPLAIN com e sem índice | [evidência](ipca_lojista.md), [EXPLAIN](explain_serie.md), [ADR CDC × lote](../../adr/cdc-vs-lote.md) | #13 |
+| IPCA/INPC e lojista (Lucas) | Fusão da coleta em `bronze/ipca.py`; CDC lógico (`pgoutput`) do banco do lojista sem CNPJ; Silver mensal; SCD2 da cesta e do preço/custo; `fct_inflacao_mensal` e `fct_reajuste_lojista`; vitrine `serie` (migration `0005`) e EXPLAIN com e sem índice | [evidência](ipca_lojista.md), [EXPLAIN](explain_serie.md), [ADR 0005 (CDC × lote)](../../adr/0005-cdc-vs-lote.md) | #13 |
 | PIB internacional (Artur) | Cliente único do Banco Mundial, Bronze unificada de China, EUA e Rússia, loader, `fct_pib_internacional_anual` e diário de bordo | [diário](../../diario/artur.md) | #14 |
 | Clima e salário mínimo (Johnnatan) | Correção do `0.0 °C`, Bronze de medições do INMET, de-para estação → localidade (`seed_de_para_estacao_localidade`), Silver mensal do clima com defasagens de 1, 2 e 3 meses e Silver mensal do salário mínimo | `int_clima__anomalia_mensal`, `int_salario_minimo__mensal` | #15 |
 | Dólar e Selic (Pedro) | Silver mensal (média, fechamento, variação, médias móveis de 3, 6 e 12 meses, desvio), Gold câmbio × juros (`fct_macroeconomia_mensal`), *asset checks* de frescura e SLA declarado | [SLA e frescura](sla_e_freshness.md) | #16 |

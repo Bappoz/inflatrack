@@ -16,6 +16,6 @@
 
 **O que decidi**
 
-- CDC lógico lendo o slot por função SQL, sem Kafka nem Debezium ([ADR](../adr/cdc-vs-lote.md)).
+- CDC lógico lendo o slot por função SQL, sem Kafka nem Debezium ([ADR 0005](../adr/0005-cdc-vs-lote.md)).
 - `dim_produto_preco_scd2` sai do log do CDC e não de `dbt snapshot`, para encaixar evento atrasado na ordem certa.
 - O lojista não lê as tabelas de preços em `serie` até a E4 ter RLS: sem isso, cada loja veria os preços das outras.

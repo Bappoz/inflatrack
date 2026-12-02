@@ -92,7 +92,8 @@ nav:
       - ADR 0002 (DuckDB único): adr/0002-duckdb-unico.md
       - ADR 0003 (Séries macro diárias): adr/0003-bcb-macro.md
       - ADR 0004 (Preço de produto só no relacional): adr/0004-preco-produto-so-relacional.md
-      - ADR (a numerar) CDC x lote: adr/cdc-vs-lote.md
+      - ADR 0005 (CDC lógico x lote): adr/0005-cdc-vs-lote.md
+      - ADR 0006 (Disponibilização e ETL reverso): adr/0006-disponibilizacao-e-etl-reverso.md
   - Pipeline e Operação:
     - Orquestração (Dagster): pipeline/orquestracao.md
     - Contrato das Etapas: pipeline/contratoEtapas.md
@@ -140,9 +141,12 @@ nav:
     - E3 — Release Notes: evidencias/e3/release_notes.md
     - E4 — Avaliação dos modelos de previsão: evidencias/e4/avaliacao_modelos.md
     - E4 — Avaliação em todas as praças: evidencias/e4/avaliacao_todas_pracas.md
+    - E4 — Release Notes: evidencias/e4/release_notes.md
     - Diário de bordo (Lucas): diario/lucas.md
     - Diário de bordo (Artur): diario/artur.md
     - Diário de bordo (João): diario/joao.md
+    - Diário de bordo (Pedro): diario/pedro.md
+    - Retrospectiva do semestre: diario/retrospectiva.md
     - Uso de IA: evidencias/uso_ia.md
 
 extra_css:

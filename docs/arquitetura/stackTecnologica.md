@@ -64,5 +64,5 @@ O InflaTrack combina três cargas com requisitos distintos:
 - **MLflow:** não adotado; a reprodutibilidade da avaliação preditiva foi mantida com notebooks versionados (`notebooks/`) executados via `just modelo-notebook` e gráficos exportados em `docs/assets/e4/`.
 - **Streamlit + Plotly:** descartados em favor de **Metabase** (BI interno) e **Next.js + Recharts** (aplicação web para o lojista).
 - **Airflow no lugar de Dagster:** não escolhido porque o pipeline é orientado a ativos de dados, partições e frescura.
-- **Debezium + Kafka para CDC:** descartados pelo overhead operacional e de memória (limite de 2 GB no Compose) frente ao volume baixo do OLTP — ver [ADR CDC × lote](../adr/cdc-vs-lote.md).
+- **Debezium + Kafka para CDC:** descartados pelo overhead operacional e de memória (limite de 2 GB no Compose) frente ao volume baixo do OLTP — ver [ADR 0005 (CDC × lote)](../adr/0005-cdc-vs-lote.md).
 - **Conectar Metabase ou site ao arquivo DuckDB:** rejeitado porque qualquer leitor externo trava escritas do dbt e dos loaders no DuckDB ([ADR 0002](../adr/0002-duckdb-unico.md)).
