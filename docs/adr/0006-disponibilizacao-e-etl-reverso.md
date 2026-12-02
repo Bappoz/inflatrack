@@ -1,6 +1,6 @@
 # 0006 — Disponibilizar dados por vitrine PostgreSQL (`serie`) e publicação transacional no Supabase em vez de expor o DuckDB ou arquivos estáticos
 
-- **Status:** aceito e implementado na E4 (evolução da camada semântica `gold.sem_*` em andamento)
+- **Status:** aceito e implementado na E4 (`dbt/models/semantic/`, `migrations/0008_serie_semantica.sql` e publicação Supabase)
 - **Data:** 2026-12-01
 - **Decisores:** Squad InflaTrack
 
@@ -66,7 +66,8 @@ Todas as medições foram feitas com dados reais do domínio no repositório:
 | Consulta na vitrine `serie.fct_inflacao_mensal` (1,66M linhas) sem índice × com índice | **107,8 ms → 0,27 ms** (**33.212 → 41** blocos lidos) | `just explain-serie` ([`scripts/explain_serie.py`](https://github.com/Bappoz/inflatrack/blob/main/scripts/explain_serie.py), [EXPLAIN](../evidencias/e3/explain_serie.md)) |
 | Geração de WAL na cópia Gold → `serie` (tabela normal × `UNLOGGED`) | **~1 GB → 250 kB** por cópia (eliminou estouro do slot CDC) | `tests/integration/test_exportar_serie.py` e incidente de `2026-11-11` ([ADR 0005](0005-cdc-vs-lote.md)) |
 | Integridade e não-vazamento na publicação para Supabase | Recusa publicação vazia e bloqueia qualquer coluna `preco`/`custo` | `tests/unit/test_publicar_site.py` e `tests/integration/test_publicar_site.py` |
-| Isolamento de leitura no PostgreSQL local (`serie`) | `metabase_leitor` só lê; `lojista_app` bloqueado em tabelas privadas | `tests/integration/test_serie_permissoes.py` |
+| Isolamento de leitura e RLS no PostgreSQL local (`serie`) | `metabase_leitor` só lê; `lojista_app` isolado por `id_lojista` via RLS em `serie.sem_recomendacao_reajuste` e bloqueado nas tabelas privadas legadas | `migrations/0008_serie_semantica.sql`, `tests/integration/test_serie_permissoes.py` |
+| Consistência da camada semântica (`gold.sem_*` × `serie.sem_*`) | 100% das fórmulas P1–P5 conferem contra oráculo Python e ordem de colunas bate 1:1 com a migration `0008` | `tests/e2e/test_camada_semantica.py` |
 
 ## Decisão
 
@@ -75,7 +76,7 @@ Adotamos a **Alternativa D**:
 1. **Vitrine BI local (`serie.*` no PostgreSQL):** `src/inflatrack/reverse_etl/exportar_serie.py` (ativo `serie_postgres`) copia as tabelas da Gold listadas em `TABELAS` em uma única transação, mantendo-as `UNLOGGED` e preservando índices, `GRANT`s e futuras políticas de RLS (`DELETE` + `INSERT` sem `DROP/CREATE`). O Metabase lê exclusivamente de `serie` com o papel `metabase_leitor` e nunca monta `data/duckdb/`.
 2. **ETL Reverso para consumo operacional (`publicar_site.py` + `dashboard_site.py`):** modelo **push agendado** pelo Dagster ao fim do `dashboard_job` (diário às 20h30) e do `predicao_job` (mensal), gravando em **transação única** 6 tabelas no Supabase (`previsao_subitem`, `subitem`, `uf_praca`, `resumo_subitem`, `painel_grafico`, `dashboard_localidade`), com RLS de somente leitura para `anon`/`authenticated` e recusa automática de publicações vazias ou com colunas de preço.
 3. **Falha no destino (indisponibilidade do Supabase ou Postgres):** se o destino estiver fora do ar ou a transação falhar no meio, ocorre `ROLLBACK` automático — o site e o painel continuam servindo integralmente a última publicação válida, sem dados parciais, e o Dagster registra a falha para reexecução manual ou no próximo ciclo.
-4. **Centralização semântica (evolução direta deste ADR):** as métricas das 5 perguntas atualmente espelhadas nos SQLs de `scripts/sql/metabase/` e em `dashboard_site.py` convergem para modelos versionados em `dbt/models/semantic/` (`gold.sem_*`), eliminando duplicação de fórmulas entre BI, site e assistente.
+4. **Camada Semântica versionada (`dbt/models/semantic/`):** centraliza as fórmulas oficiais das 5 perguntas em `gold.sem_metricas_inflacao` (P1–P4) e `gold.sem_recomendacao_reajuste` (P5), exportadas para `serie.*` via `migrations/0008_serie_semantica.sql` (com RLS por `id_lojista`) e verificadas por teste E2E de paridade (`tests/e2e/test_camada_semantica.py`).
 
 ## Consequências
 

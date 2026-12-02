@@ -15,7 +15,7 @@ Exigido pela [Política de Uso de IA](https://unb-bd2.github.io/PlanoEnsino/) da
 | Lucas Zanetti | 10 | 2026-09-08 a 2026-11-28 | Claude Code (Opus 5.5) (4), Claude Code (Sonnet 5.5) (2), Claude Code (Opus 5) (1), Codex (2), Antigravity (1) |
 | João Pedro Lopes da Cruz | 28 | 2026-09-14 a 2026-11-26 | Claude Code (Opus 5) (8), Claude Code (Opus 5.5) (15), Claude Code (Sonnet 5) (1), Claude Code (Sonnet 5.5) (3), Antigravity (Gemini 3.1 Pro) (1) |
 | Artur Fernandes Galdino | 7 | 2026-09-25 a 2026-11-02 | Antigravity (Gemini 3.6 Flash) (1), Antigravity (Gemini 3.8 Flash) (6) |
-| Pedro Américo | 5 | 2026-09-25 a 2026-12-01 | Antigravity (Gemini 3.1 Pro) (3), Antigravity (Gemini 3.8 Flash) (1), Antigravity (1) |
+| Pedro Américo | 6 | 2026-09-25 a 2026-12-01 | Antigravity (Gemini 3.1 Pro) (3), Antigravity (Gemini 3.8 Flash) (1), Antigravity (2) |
 | Johnnatan Salles | 4 | 2026-09-28 a 2026-10-31 | Antigravity (Gemini 3.8 Flash) (3), GitHub Copilot (1) |
 
 
@@ -84,6 +84,7 @@ Exigido pela [Política de Uso de IA](https://unb-bd2.github.io/PlanoEnsino/) da
 | 2026-11-09 | Johnnatan Salles | GitHub Copilot | Remoção do limite máximo de caracteres da senha |
 | 2026-11-28 | Lucas Andrade Zanetti | Antigravity | Revisão completa do projeto (E4), atualização de documentação (PR #26), correção de testes e bugs críticos (PR #27), governança/LGPD e CI (PR #28) |
 | 2026-12-01 | Pedro Américo | Antigravity | Auditoria completa pré-banca, fix de reprodutibilidade (`pyproject.toml`/`justfile`), portfólio de 6 ADRs (`0002`–`0006`), diário de bordo, retrospectiva, fixes de governança e Release Notes E4 |
+| 2026-12-01 (Fase 2) | Pedro Américo | Antigravity | Implementação da Camada Semântica (`dbt/models/semantic/`), migration `0008_serie_semantica.sql` com RLS multi-tenant por `id_lojista`, testes E2E (`test_camada_semantica.py`, `test_cadeia_macroeconomia.py`) e sincronização da documentação |
 
 ---
 
@@ -1738,6 +1739,26 @@ de tarefas nessa linha.
 **Decisões que continuam sendo da Squad**
 - Implementar a camada semântica `dbt/models/semantic/` em branch separada (`feat/e4-pedro-fechamento-banca`) após merge desta PR de documentação e fixes.
 - Criar a tag `e4` após os merges finais e conferir se o deploy na Vercel já inclui os fixes do PR #27.
+
+### 2026-12-01 (Fase 2) — Antigravity — Camada Semântica no dbt, Migration 0008 com RLS multi-tenant e Testes E2E
+
+**O que a ferramenta fez**
+- Implementou `dbt/models/semantic/sem_metricas_inflacao.sql` (P1–P4), `sem_recomendacao_reajuste.sql` (P5), `_semantic__models.yml` e os testes singulares `assert_sem_metricas_inflacao_chave_unica.sql` e `assert_sem_recomendacao_reajuste_chave_unica.sql`, mantendo desacoplamento total do grupo `predicao` (XGBoost) e sem alterar nenhuma tabela Gold existente.
+- Criou `migrations/0008_serie_semantica.sql` (com RLS por `id_lojista` em `serie.sem_recomendacao_reajuste` para `lojista_app`), atualizou `src/inflatrack/reverse_etl/exportar_serie.py` e adicionou testes de isolamento multi-tenant em `tests/integration/test_serie_permissoes.py`.
+- Resgatou `tests/e2e/test_cadeia_macroeconomia.py` e criou `tests/e2e/test_camada_semantica.py` (oráculo Python para P1–P5, verificação de ordem 1:1 das colunas contra a migration `0008` e paridade DuckDB ↔ Postgres `serie`).
+- Sincronizou `docs/arquitetura/componentes.md`, `docs/governanca/catalogo_e_linhagem.md`, `docs/governanca/controle_de_acesso.md`, `docs/adr/0006-disponibilizacao-e-etl-reverso.md`, `docs/diario/retrospectiva.md` e `docs/evidencias/e4/release_notes.md`.
+
+**O que foi verificado e como**
+- `dbt parse --quiet` compilou todos os 36 modelos e testes sem erros.
+- `ruff check src/ orchestration/ web/backend/ tests/` passou com 0 erros.
+- `pytest tests/orchestration/ tests/unit/test_regra_preco_relacional.py` passou integralmente (114 passed).
+- `pytest tests/e2e/test_cadeia_macroeconomia.py tests/e2e/test_camada_semantica.py -v` executou `dbt build` real em DuckDB temporário e aprovou 10/10 testes locais (2 pulados por Postgres fora do ar no sandbox), incluindo validação 1:1 da ordem das 21+21 colunas contra `migrations/0008_serie_semantica.sql`.
+
+**O que NÃO foi verificado**
+- Execução física da `migrations/0008_serie_semantica.sql` e dos testes de RLS contra o contêiner PostgreSQL rodando (`just up` / `just migrar 0008_serie_semantica.sql`).
+
+**Decisões que continuam sendo da Squad**
+- Aplicar `just migrar 0008_serie_semantica.sql` em volumes locais existentes do Postgres e criar a tag `e4` após o merge na `main`.
 
 ---
 
