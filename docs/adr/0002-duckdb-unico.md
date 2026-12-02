@@ -2,7 +2,7 @@
 
 - **Status:** adotado; loaders, dbt e checks do Dagster usam o arquivo único
 - **Data:** 2026-09-25
-- **Revisado em:** 2026-11-09
+- **Revisado em:** 2026-12-01
 - **Decisores:** Squad InflaTrack
 
 ## Contexto
@@ -48,11 +48,25 @@ trata só da camada analítica.
   rodando em sequência (`just pib`, depois as commodities) isso não morde; se
   virarem paralelas, morde.
 
+**C. Opção nula — Manter toda a camada analítica no PostgreSQL local (sem DuckDB).**
+
+- ✅ Um único banco no projeto inteiro, sem lock exclusivo de arquivo, suporte nativo a múltiplos escritores e leitores concorrentes (Metabase + loaders + dbt rodando juntos).
+- ✅ Sem necessidade de etapa de cópia (`exportar_serie.py`) para o BI ler os dados.
+- ❌ Armazenamento orientado a linha: agregações analíticas multifonte sobre milhões de observações (1,66M linhas na Gold + ~9M na Bronze do IPCA + 110k medições de clima) e o preparo de matrizes colunares para o treino *walk-forward* do XGBoost consomem muito mais I/O e memória dentro do teto de **2 GB** do contêiner Postgres no Compose.
+- ❌ Misturaria carga analítica pesada (dbt + modelos Python + leitura de Parquet/Delta) no mesmo servidor que mantém o OLTP do lojista e o slot de replicação lógica (como confirmado depois pelo incidente real de WAL de `2026-11-11`).
+
+## Medição
+
+| Aspecto medido | Resultado no domínio | Evidência / Reprodução |
+|---|---|---|
+| Volume inicial que motivou a decisão (2026-09-25) | 26.781 cotações de commodities + 2.806 valores do PIB | `docs/fontes/commodities.md` e `docs/fontes/pib.md` |
+| Carga unificada de fontes Delta → DuckDB (E3) | Dólar + Selic em ~0,22 s; PIB Internacional (396 linhas) em 0,18 s; idempotência 0 duplicatas | `tests/integration/test_bronze_*.py`, `docs/diario/artur.md` |
+| Concorrência com leitor externo (Metabase → DuckDB) | **Lock exclusivo bloqueia `dbt build` e loaders** mesmo com Metabase em modo somente leitura | Testado na prática em `2026-10-30`; mitigado com pool `duckdb_writer` e cópia para `serie` no Postgres ([ADR 0006](0006-disponibilizacao-e-etl-reverso.md)) |
+| Suíte analítica `dbt` sobre o arquivo único | 34 modelos (12 staging, 9 intermediate, 12 marts, 1 predição) + 307 testes compilados num só banco | `uv run dbt parse` / `just dbt-test` |
+
 ## Decisão
 
-**Alternativa B.** O critério é o padrão de acesso, não o volume: a pergunta de
-gestão do InflaTrack é intrinsecamente multifonte, e o custo de B aparece só num
-volume que este projeto não tem.
+**Alternativa B.** O critério é o padrão de acesso analítico colunar e multifonte dentro do teto de memória local: a pergunta de gestão do InflaTrack exige cruzar 11 fontes públicas + CDC e alimentar modelos Python (`int_clima__spi_mensal.py` e `fct_previsao_subitem.py`), e o custo do escritor único é plenamente controlável pelo Dagster na escala atual.
 
 Regras que tornam B sustentável:
 
@@ -66,13 +80,25 @@ Regras que tornam B sustentável:
 
 ## Consequências
 
-- Uma nova fonte analítica entra com: um `setup_duckdb_<fonte>.sql`, uma
-  pasta de Bronze isolada, um módulo de ingestão e um módulo de carga. Nenhum
-  arquivo novo de banco é criado.
-- O arquivo compartilhado simplifica `JOIN`s entre fontes, mas também concentra
-  risco de corrupção e exige serializar escritores. Se houver necessidade de
-  alta disponibilidade, isolamento de falhas ou escritas concorrentes, este
-  ADR deve ser revisto; volume de linhas sozinho não é o único gatilho.
+**O que ganhamos:**
+- `JOIN` direto entre todas as fontes analíticas e modelos Python (`dbt-duckdb` + `pandas`/XGBoost) sem servidor adicional e sem custo de nuvem.
+- Um único arquivo analítico (`data/duckdb/inflatrack.duckdb`) fácil de inspecionar (`just duckdb-ui`) e descartável/recriável integralmente a partir da Bronze Delta.
+
+**O que perdemos:**
+- **Sem escritas paralelas:** todo loader, modelo dbt e asset check que abre o arquivo precisa entrar na fila do pool `duckdb_writer` (concorrência máxima = 1), serializando a etapa final do `popular_banco_job` e do `analitico_job`.
+- **Sem leitores externos diretos:** Metabase e aplicação web não podem abrir o arquivo enquanto o pipeline roda, obrigando a manter uma cópia servida em `serie` no PostgreSQL e no Supabase ([ADR 0006](0006-disponibilizacao-e-etl-reverso.md)).
+- **Ponto único de corrupção local:** uma falha abrupta de escrita pode travar o arquivo (como ocorrido com passo morto mantendo o slot do pool preso em `2026-11-24`), embora sem perda permanente porque a verdade bruta mora no Delta Lake.
+
+**O que se torna irreversível (ou custo de reversão):**
+- Os modelos dbt usam dialeto DuckDB (ex.: `make_date`, `asof left join`, modelos Python nativos do `dbt-duckdb`). Migrar a camada analítica para PostgreSQL ou ClickHouse/BigQuery exigiria reescrever essas funções específicas de dialeto e trocar o adaptador do dbt — custo moderado (alguns dias), mas sem perda de dados porque a Bronze em Delta Lake permanece aberta e independente de motor.
+
+## Gatilho de revisão
+
+Reabrir este ADR e avaliar migração da camada OLAP (para PostgreSQL dedicado, ClickHouse ou warehouse em nuvem) se:
+
+- O arquivo `data/duckdb/inflatrack.duckdb` ultrapassar **10 GB** ou o `dbt build` completo exceder **15 minutos** por contenção de disco/memória;
+- A fila no pool `duckdb_writer` passar a atrasar rotinas agendadas além do SLA declarado (> **10 minutos de espera** recorrente por lock);
+- A plataforma passar a exigir **escritas concorrentes simultâneas** de múltiplos serviços ou alta disponibilidade multi-nó na camada analítica.
 
 ## Atualização após a Entrega 3 (2026-11-09)
 

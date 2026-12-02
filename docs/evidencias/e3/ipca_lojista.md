@@ -70,7 +70,7 @@ No Postgres, `classificacao_versao` passou a seguir a mesma regra: renomear fech
 | 3b. Retomada | A captura seguinte lê o mesmo evento | 1 | **0** |
 | 4. Atraso | Reajuste de janeiro registrado depois do de março | 1 | 1 |
 
-Ao fim, a demonstração procura o CNPJ em todas as linhas da Bronze e falha se o encontrar. Decisão e alternativas no [ADR de ingestão](../../adr/cdc-vs-lote.md).
+Ao fim, a demonstração procura o CNPJ em todas as linhas da Bronze e falha se o encontrar. Decisão e alternativas no [ADR 0005 (ingestão)](../../adr/0005-cdc-vs-lote.md).
 
 ### O evento atrasado entra na posição certa
 
