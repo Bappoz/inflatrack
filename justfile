@@ -161,10 +161,10 @@ pib-load:
 pib: pib-ingest pib-load
 
 fmt:
-    uv run ruff format src/ orchestration/
+    uv run ruff format src/ orchestration/ web/backend/ tests/
 
 lint:
-    uv run ruff check src/ orchestration/
+    uv run ruff check src/ orchestration/ web/backend/ tests/
 
 # O `dbt parse` refaz o target/manifest.json que os testes do Dagster leem: com ele velho (um .yml
 # do dbt mudou num pull), os testes caem com ativo faltando ou repetido (PLAN_E3_E4, Seção 6.3).
@@ -172,8 +172,15 @@ test:
     uv run dbt parse --quiet
     uv run pytest
 
+# Testes da API web (usam web/backend/requirements.txt isoladamente).
+test-web:
+    uv run --with-requirements web/backend/requirements.txt --with pytest pytest web/backend/tests -q
+
 # O gate antes de dizer "pronto".
 check: fmt lint test
+
+# Comando unificado do grupo (E4): pipeline + backend web + documentação estrita.
+check-all: check test-web docs-build
 
 # Aplica os DDLs idempotentes de scripts/sql/setup_duckdb*.sql no banco de DBT_DUCKDB_PATH:
 # sem consultar APIs e sem apagar dados. Fontes sem DDL (PIB, commodities...) exigem o loader.
