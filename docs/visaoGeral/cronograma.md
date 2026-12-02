@@ -42,7 +42,7 @@ Registrar os principais marcos atingidos, decisões arquiteturais consolidadas e
 
 - Reorganização do pacote `src/inflatrack/` (`common/`, `clients/`, `bronze/`, `loaders/`, `cdc/`, `reverse_etl/`) e pirâmide de testes (`tests/unit`, `integration`, `orchestration`, `e2e`).
 - Implementação do **dbt-duckdb**: Silver (`staging` + `intermediate` mensal em `mes_referencia = YYYY-MM-01`) e Gold (esquema estrela com SCD Tipo 2 em `dim_cesta_ipca_scd2` e `dim_produto_preco_scd2`, `fct_inflacao_mensal`, `fct_reajuste_lojista`, `fct_macroeconomia_mensal`, `fct_salario_minimo_mensal`, `fct_pib_internacional_anual`).
-- **CDC lógico (`pgoutput`)** do PostgreSQL do lojista sem vazamento de CNPJ (HMAC-SHA256), registrado no [ADR CDC × lote](../adr/cdc-vs-lote.md), e vitrine `serie` (migration `0005`, tabelas `UNLOGGED`) com validação `EXPLAIN (ANALYZE, BUFFERS)`.
+- **CDC lógico (`pgoutput`)** do PostgreSQL do lojista sem vazamento de CNPJ (HMAC-SHA256), registrado no [ADR 0005 (CDC × lote)](../adr/0005-cdc-vs-lote.md), e vitrine `serie` (migration `0005`, tabelas `UNLOGGED`) com validação `EXPLAIN (ANALYZE, BUFFERS)`.
 - Painel versionado no **Metabase** (`scripts/sql/metabase/`, `just painel-up`), `popular_banco_job` e *asset checks* de frescura/volume em todas as fontes.
 - **Pós-release E3 (11–12/11):** substituição da rota desativada do INMET pelos pacotes anuais do **BDMEP** desde 2006 + clima provisório **Open-Meteo** + 14 polos agrícolas + índice de seca **SPI-3** (SciPy) + **RONI/ENSO** (NOAA), chegando à Gold (`fct_clima_mensal`, `fct_clima_polo_mensal`, `fct_enso_mensal`) e à migration `0006_serie_clima.sql`. Ver [Release Notes E3](../evidencias/e3/release_notes.md) e [Carga do BDMEP](../evidencias/e3/clima_bdmep.md).
 

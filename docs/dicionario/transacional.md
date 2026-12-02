@@ -141,7 +141,7 @@ commit;
 
 ## Bronze: mudanças capturadas por CDC
 
-`data/parquet/transacional/mudanca/`, espelhada em `bronze.transacional_mudanca`. Uma linha por mudança em `public`, na ordem do WAL. Decisão no [ADR de ingestão](../adr/cdc-vs-lote.md).
+`data/parquet/transacional/mudanca/`, espelhada em `bronze.transacional_mudanca`. Uma linha por mudança em `public`, na ordem do WAL. Decisão no [ADR 0005 (ingestão)](../adr/0005-cdc-vs-lote.md).
 
 | Campo | Tipo | Descrição |
 |---|---|---|

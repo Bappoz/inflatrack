@@ -1,0 +1,112 @@
+version: 2
+
+models:
+  - name: sem_metricas_inflacao
+    description: >
+      Camada semântica (E4) — fonte única da verdade para as métricas oficiais das perguntas P1
+      (inflação acumulada em 12m por setor/grupo), P2 (sazonalidade média por mês do ano), P3
+      (poder de compra de R$ 100 desde jan/2006 e contexto do salário mínimo real) e P4 (diferença
+      em pontos percentuais entre a praça do lojista e o Brasil, IPCA e INPC).
+      Grão declarado: uma linha por índice x categoria (geral ou grupo) x localidade x mês.
+    columns:
+      - name: indice
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [IPCA, INPC]
+      - name: codigo_categoria
+        data_tests: [not_null]
+      - name: nome_categoria
+        data_tests: [not_null]
+      - name: nivel_categoria
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [geral, grupo]
+      - name: codigo_localidade
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_localidade')
+                field: codigo_localidade
+      - name: nome_localidade
+        data_tests: [not_null]
+      - name: mes_referencia
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_calendario')
+                field: mes_referencia
+      - name: ano
+        data_tests: [not_null]
+      - name: mes_numero
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+      - name: poder_de_compra_100_brl
+        description: >
+          Quanto R$ 100 de jan/2006 compram neste mês (IPCA geral Brasil, série 1737):
+          round(100 * numero_indice_2006 / numero_indice, 2).
+      - name: inflacao_acum_desde_2006_pct
+        description: >
+          Inflação acumulada desde jan/2006 (IPCA geral Brasil):
+          round((numero_indice / numero_indice_2006 - 1) * 100, 4).
+      - name: diferenca_vs_brasil_12m_pp
+        description: >
+          Diferença em pontos percentuais entre a variação acumulada em 12 meses da praça e a do
+          Brasil (codigo_localidade = 1) no mesmo índice, categoria e mês.
+
+  - name: sem_recomendacao_reajuste
+    description: >
+      Camada semântica (E4) — visão canônica de recomendação de reajuste do lojista (Pergunta P5),
+      consolidando defasagem em 12 meses, reajuste mínimo, preço sugerido em R$ e faixa de urgência.
+      Grão declarado: uma linha por produto do lojista x mês. Protegida por RLS por `id_lojista` na
+      vitrine `serie.sem_recomendacao_reajuste` (migration 0008).
+    columns:
+      - name: id_lojista
+        data_tests: [not_null]
+      - name: hash_estabelecimento
+        description: Pseudônimo HMAC-SHA256 do CNPJ (o CNPJ nunca entra na camada analítica).
+        data_tests: [not_null]
+      - name: id_produto
+        data_tests: [not_null]
+      - name: nome_produto
+        data_tests: [not_null]
+      - name: codigo_subitem_ipca
+        data_tests: [not_null]
+      - name: nome_subitem_ipca
+        data_tests: [not_null]
+      - name: codigo_localidade
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_localidade')
+                field: codigo_localidade
+      - name: mes_referencia
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_calendario')
+                field: mes_referencia
+      - name: preco_brl
+        data_tests: [not_null]
+      - name: preco_sugerido_brl
+        description: >
+          Preço sugerido mínimo para zerar a defasagem:
+          round(preco_brl * (1 + reajuste_minimo_pct / 100), 2).
+        data_tests: [not_null]
+      - name: faixa_urgencia
+        description: Classificação operacional da defasagem (sem_defasagem, atencao ou critico).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [sem_defasagem, atencao, critico]

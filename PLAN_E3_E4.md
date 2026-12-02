@@ -626,7 +626,7 @@ Antes das tarefas específicas, todo integrante garante estas 5 coisas na fonte 
 
 ### 5.1 Lucas — *IPCA/INPC, Banco do Lojista (PostgreSQL), CDC e Tabelas Principais da Gold*
 
-> **Situação em 31/10:** pendências de antes e Entrega 3 **feitas** ([evidência](docs/evidencias/e3/ipca_lojista.md), [EXPLAIN](docs/evidencias/e3/explain_serie.md), [ADR do CDC](docs/adr/cdc-vs-lote.md)). Entrega 4 ainda não começada. Divergências deste texto, decididas na implementação:
+> **Situação em 31/10:** pendências de antes e Entrega 3 **feitas** ([evidência](docs/evidencias/e3/ipca_lojista.md), [EXPLAIN](docs/evidencias/e3/explain_serie.md), [ADR 0005 (CDC)](docs/adr/0005-cdc-vs-lote.md)). Entrega 4 ainda não começada. Divergências deste texto, decididas na implementação:
 > * `produto_preco_atual` continua **view**, como na migration `0002`: o preço corrente deriva de `reajuste`, e o CDC captura `reajuste`.
 > * O custo ganhou tabela própria, `reajuste_custo`, porque `reajuste` não aceita evento sem mudança de preço.
 > * `fct_inflacao_mensal` tem grão **índice x categoria x localidade x mês**, para caber o INPC e os níveis acima de subitem. Não existe `serie.serie_mensal`: a vitrine é a cópia das tabelas da Gold, com o mesmo nome.

@@ -43,10 +43,10 @@ Para a aplicação web (`web/backend/` e `web/frontend/`), existem modelos separ
 git clone https://github.com/Bappoz/inflatrack.git && cd inflatrack
 cp .env.example .env
 uv sync --all-groups    # dependências de produção, dev e docs
-just up                 # sobe o Postgres 16 e aplica migrations/0001..0007 na primeira subida
+just up                 # sobe o Postgres 16 e aplica migrations/0001..0008 na primeira subida
 ```
 
-> Em um volume já existente do Postgres, migrations novas não rodam sozinhas: use `just migrar <arquivo>.sql` (ex.: `just migrar 0007_preco_atacadista.sql`).
+> Em um volume já existente do Postgres, migrations novas não rodam sozinhas: use `just migrar <arquivo>.sql` (ex.: `just migrar 0007_preco_atacadista.sql` e `just migrar 0008_serie_semantica.sql`).
 
 ### Caminho recomendado (via Dagster)
 

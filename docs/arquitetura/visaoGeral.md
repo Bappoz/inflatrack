@@ -39,12 +39,12 @@ As séries públicas e o CDC seguem até a Gold no DuckDB (dbt), onde alvo e fea
 | Peça | Tecnologia | Papel | Estado |
 |---|---|---|---|
 | Raw / Bronze | Delta Lake sobre Parquet (`data/parquet/<fonte>/`) | Guarda payload original com SHA-256 (`<fonte>_resposta`) e tabelas tipadas idempotentes | Em uso em todas as fontes |
-| Transformação | `dbt-core` + `dbt-duckdb` | 34 modelos entre Silver (`staging`/`intermediate`), Gold (`marts` com SCD2) e `predicao` (`fct_previsao_subitem.py`), além de testes analíticos | Em uso (camada `semantic/` ainda pendente) |
+| Transformação | `dbt-core` + `dbt-duckdb` | 36 modelos entre Silver (`staging`/`intermediate`), Gold (`marts` com SCD2 e camada `semantic/`) e `predicao` (`fct_previsao_subitem.py`), além de 337 testes analíticos | Em uso |
 | Banco analítico | DuckDB (`data/duckdb/inflatrack.duckdb`) | Schemas `bronze`, `silver` e `gold` em arquivo único ([ADR 0002](../adr/0002-duckdb-unico.md)) | Em uso |
-| Banco relacional local | PostgreSQL 16.4 (Docker Compose) | `public` (OLTP + IPCA), `serie` (vitrine Metabase) e `atacado` (preços de atacadista); `wal_level=logical` para CDC | Em uso (`migrations/0001..0007`) |
+| Banco relacional local | PostgreSQL 16.4 (Docker Compose) | `public` (OLTP + IPCA), `serie` (vitrine Metabase + camada semântica) e `atacado` (preços de atacadista); `wal_level=logical` para CDC | Em uso (`migrations/0001..0008`) |
 | Orquestração | Dagster | 16 jobs, 14 agendamentos, partições, *retry*, pool `duckdb_writer` e 12 *asset checks* | Em uso |
 | Predição e avaliação | `xgboost`, `scipy`, `pandas`, Jupyter Notebooks | Validação *walk-forward* nos 478 subitens × 17 praças e previsão mensal em produção | Em uso |
-| BI interno | Metabase (Docker profile `bi`) | Painéis versionados em `scripts/sql/metabase/` lendo exclusivamente `serie` com usuário somente-leitura | Em uso (RLS por lojista no Postgres local pendente) |
+| BI interno | Metabase (Docker profile `bi`) | Painéis versionados em `scripts/sql/metabase/` lendo exclusivamente `serie` com usuário somente-leitura | Em uso (RLS por lojista ativo em `serie.sem_recomendacao_reajuste` via migration `0008`) |
 | Aplicação Web e IA | Next.js 16 + FastAPI + Supabase + Proxy LiteLLM (Vercel) | Dashboard público autenticado, simulador de reajuste e assistente **Felícia** | Em produção ([inflatrack.vercel.app](https://inflatrack.vercel.app/)) |
 | Documentação e automação | MkDocs Material + `just` + `uv` | Site estático no GitHub Pages (`--strict`) e receitas canônicas | Em uso |
 
@@ -67,7 +67,8 @@ O racional completo e as alternativas consideradas estão em [Stack Tecnológica
 
 - [ADR 0001 — Origem insert-only e dimensão de vigência da cesta](../arquitetura.md) *(implementado na E3; benchmark B × C pendente)*
 - [ADR 0002 — Um único arquivo DuckDB para fontes analíticas](../adr/0002-duckdb-unico.md) *(adotado e em uso)*
-- [ADR 0003 — Calendário civil para séries diárias do BCB](../adr/0003-bcb-macro.md) *(em aberto: não usado na Silver mensal atual)*
+- [ADR 0003 — Calendário civil para séries diárias do BCB](../adr/0003-bcb-macro.md) *(substituído pelo grão mensal na E3)*
 - [ADR 0004 — Preço de produto fica só no banco relacional](../adr/0004-preco-produto-so-relacional.md) *(aceito e implementado na migration `0007`)*
-- [ADR (a numerar) — CDC lógico em vez de lote](../adr/cdc-vs-lote.md) *(adotado na E3)*
+- [ADR 0005 — CDC lógico em vez de lote](../adr/0005-cdc-vs-lote.md) *(aceito e adotado na E3)*
+- [ADR 0006 — Disponibilização e ETL reverso](../adr/0006-disponibilizacao-e-etl-reverso.md) *(aceito e implementado na E4)*
 - [Stack Tecnológica e Fronteiras](stackTecnologica.md) *(racional geral da plataforma)*

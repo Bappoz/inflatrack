@@ -23,8 +23,8 @@ flowchart LR
     end
 
     subgraph SilverGold["2. Camadas Silver e Gold (dbt-duckdb)"]
-        DuckSilver[("DuckDB\nschema silver.*\n12 stg_* + 8 int_* mensais")]
-        DuckGold[("DuckDB\nschema gold.*\n4 dim_* + 8 fct_*")]
+        DuckSilver[("DuckDB\nschema silver.*\n12 stg_* + 9 int_* mensais")]
+        DuckGold[("DuckDB\nschema gold.*\n4 dim_* + 9 fct_* + 2 sem_*")]
     end
 
     subgraph Consumo["3. Consumo, Predição e Publicação"]
@@ -67,7 +67,7 @@ flowchart LR
 | `public.venda_mensal` | Histórico insert-only | 1 linha por produto × mês × versão de registro | Operação do lojista | Sensível comercial (receita/volume) | Lucas |
 | `public.produto_preco_atual` | View derivada | 1 linha por produto | `produto` + último `reajuste` | Sensível comercial | Lucas |
 | `public.localidade`, `classificacao`, `classificacao_versao`, `fonte`, `variavel`, `unidade`, `observacao` | Referência IBGE | Referência / observação histórica | `migrations/0001`, `0003`, `0004` + carga SIDRA | Não (dado público) | Lucas |
-| `atacado.fornecedor`, `atacado.produto`, `atacado.preco`, `atacado.preco_atual` | Relacional isolado (ADR 0004) | Fornecedor / produto / preço vigente | `just atacado-importar` (`migrations/0007`) | **Sensível comercial** (não sai do Postgres) | Johnnatan |
+| `atacado.fornecedor`, `atacado.produto`, `atacado.preco`, `atacado.preco_atual` | Relacional isolado (ADR 0004) | Fornecedor / produto / preço vigente | `just atacado-importar` (`migrations/0007`) | **Sensível comercial** (não sai do Postgres) | João Pedro |
 
 ### 2.2 Camada Bronze (Delta Lake + `bronze.*` no DuckDB)
 
@@ -91,7 +91,7 @@ Todas as tabelas Delta preservam as 4 colunas de rastreabilidade (`_id_resposta`
 | Subcamada | Modelos (`dbt/models/`) | Papel |
 | :--- | :--- | :--- |
 | **Staging (12 views 1:1)** | `stg_ipca__observacao`, `stg_ipca__metadados`, `stg_transacional__mudanca`, `stg_dolar__cotacao_diaria`, `stg_selic__taxa_diaria`, `stg_pib__valor`, `stg_commodities__cotacao`, `stg_salario_minimo__mes`, `stg_clima__estacao`, `stg_clima__medicao_diaria`, `stg_enso__roni`, `stg_pib_internacional__indicador` | Limpeza de marcadores (`...`, `-`), tipagem estrita (`DECIMAL`/`DATE`), tratamento de nulos e calendário diário com flag `observado`. Sem `JOIN` entre fontes. |
-| **Intermediate (8 views)** | `int_ipca__mensal`, `int_transacional__precos`, `int_transacional__mensal`, `int_macroeconomia__mensal`, `int_pib__mensal`, `int_commodities__mensal`, `int_salario_minimo__mensal`, `int_clima__anomalia_mensal` | Crava todas as fontes no grão mensal (`mes_referencia = YYYY-MM-01`), calcula médias móveis, volatilidade, anomalias climáticas (SPI-3) e defasagens (*lags*). |
+| **Intermediate (9 modelos)** | `int_ipca__mensal`, `int_transacional__precos`, `int_transacional__mensal`, `int_macroeconomia__mensal`, `int_pib__mensal`, `int_commodities__mensal`, `int_salario_minimo__mensal`, `int_clima__anomalia_mensal`, `int_clima__spi_mensal` (Python/SciPy) | Crava todas as fontes no grão mensal (`mes_referencia = YYYY-MM-01`), calcula médias móveis, volatilidade, anomalias climáticas (SPI-3) e defasagens (*lags*). |
 
 ### 2.4 Camada Gold (`gold.*` no DuckDB) e Vitrine (`serie.*` no Postgres)
 
@@ -109,6 +109,9 @@ Todas as tabelas Delta preservam as 4 colunas de rastreabilidade (`_id_resposta`
 | `fct_clima_polo_mensal` | Fato | 1 linha por polo agrícola (14 polos) × mês | Sim | Metabase, Modelo Preditivo |
 | `fct_enso_mensal` | Fato | 1 linha por mês (índice RONI global) | Sim | Metabase, Modelo Preditivo |
 | `fct_pib_internacional_anual` | Fato | 1 linha por país (CHN, USA, RUS, BRA) × ano | Não (uso analítico interno) | Análises externas |
+| `fct_previsao_subitem` | Fato preditiva (dbt Python) | 1 linha por praça do IPCA × subitem (mês seguinte ao último divulgado) | Não (publicada direto no Supabase) | `publicar_site.py`, Site (`/reajuste`, `/previsoes/destaques`), Felícia |
+| `sem_metricas_inflacao` | Camada Semântica (P1–P4) | 1 linha por índice × categoria (`geral`/`grupo`) × localidade × mês | Sim (`migrations/0008`) | Metabase, `lojista_app`, auditoria de métricas oficiais |
+| `sem_recomendacao_reajuste` | Camada Semântica (P5) | 1 linha por produto do lojista × mês (com preço sugerido e urgência) | Sim (`migrations/0008`, com RLS por `id_lojista`) | Metabase, `lojista_app` (isolado por `app.id_lojista`) |
 
 ### 2.5 Publicação Web e Autenticação (Supabase Postgres)
 

@@ -2,6 +2,7 @@
 
 - **Status:** aceito e implementado (migration `0007_preco_atacadista.sql`)
 - **Data:** 2026-11-19
+- **Revisado em:** 2026-12-01
 - **Decisores:** Squad InflaTrack
 
 ## Contexto
@@ -47,13 +48,32 @@ Raw, Bronze em Delta, DuckDB, `stg`/`int` no dbt e uma fato na Gold. Dois proble
 4. Enquanto não houver coleta real, a base tem um atacadista **fictício** (`ficticio = true`),
    como o lojista de demonstração.
 
+## Medição e Evidência
+
+Esta decisão é orientada por **restrição real de disponibilidade de dado e risco de vazamento de informação comercial**, não por latência de consulta — e foi verificada por três evidências reproduzíveis no repositório:
+
+1. **Auditoria de fonte (PROCON / PR #21):** verificação empírica mostrou que o PROCON não disponibiliza série histórica aberta em CSV (apenas relatórios PDF/DOCX), inviabilizando ingestão reproduzível em máquina limpa.
+2. **Qualidade do alvo real (IPCA por subitem):** no *walk-forward* de 36 meses em **478 subitens × 17 localidades** (`notebooks/avaliacao_todas_pracas.ipynb`, [evidência E4](../evidencias/e4/avaliacao_todas_pracas.md)), treinar o XGBoost sobre a variação oficial do subitem do IPCA reduziu o MAE em **+28,9%** (de 2,389 para 1,699 p.p.) sem depender de histórico sintético de preços.
+3. **Verificação automática de fronteira:** `tests/unit/test_regra_preco_relacional.py`, `tests/integration/test_atacado_schema.py`, `tests/orchestration/test_atacado.py` e `tests/unit/test_publicar_site.py` garantem continuamente que nenhuma tabela de `atacado` nem coluna `preco`/`custo` cruza para Delta, DuckDB, dbt ou Supabase.
+
 ## Consequências
 
-- O preço do atacadista não tem histórico analítico nem linhagem no dbt; quem precisar dele lê o
-  Postgres.
-- O código de predição da E4 lê `atacado.preco_atual` na hora de recomendar e não o copia para o
-  DuckDB.
-- Os preços do **lojista** (`public.produto`, `reajuste`, `reajuste_custo`) continuam saindo pelo
-  CDC para a Bronze, como definido na E3. Esta decisão não muda esse caminho; se a regra também
-  valer para eles, isso exige um ADR próprio.
-- Uma coleta real futura entra pelo mesmo importador, com outro fornecedor e `ficticio = false`.
+**O que ganhamos:**
+- Isolamento estrito de dados comerciais sensíveis (preços de fornecedores e preços digitados pelo lojista no simulador web), reduzindo superfície de risco na LGPD e em acordos comerciais.
+- Modelo preditivo treinado 100% sobre histórico real oficial (IPCA 2006–2026), sem risco de overfitting em dados sintéticos.
+
+**O que perdemos:**
+- O preço do atacadista não tem histórico analítico nem linhagem no dbt; quem precisar dele lê o Postgres diretamente (`atacado.preco_atual`), e o modelo não captura desvios específicos de um único fornecedor que descolarem do IPCA da praça.
+- O código de predição/simulação traduz percentual em R$ apenas na camada de consumo (`preco_atual × (1 + variacao_prevista)`), em vez de prever diretamente o preço absoluto em reais.
+- Os preços do **lojista** (`public.produto`, `reajuste`, `reajuste_custo`) continuam saindo pelo CDC para a Bronze, como definido na E3 ([ADR 0005](0005-cdc-vs-lote.md)). Esta decisão não muda esse caminho; se a regra também valer para eles, isso exige um ADR próprio.
+
+**O que se torna irreversível (ou custo de reversão):**
+- Nenhuma perda de dado na origem: `atacado.preco` é *insert-only* com `vigente_desde`, então todo o histórico futuro de preços reais importados fica preservado no Postgres. Caso a Squad decida levar preços reais ao Lakehouse no futuro, bastará incluir `atacado` na publicação CDC ou criar um loader dedicado e remover a guarda em `test_regra_preco_relacional.py`.
+
+## Gatilho de revisão
+
+Revisar esta decisão quando houver **coleta automatizada real de preços de atacadistas ou notas fiscais** com:
+
+- Histórico contínuo de pelo menos **12 meses reais** (`ficticio = false`);
+- Cobertura mínima de **100 produtos pareados** a subitens do IPCA; e
+- Contrato explícito de confidencialidade/anonimização autorizando o uso desses preços no treinamento analítico para testar se prever em R$ supera o MAE atual do modelo sobre variação do IPCA (**1,699 p.p.**).
