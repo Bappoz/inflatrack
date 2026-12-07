@@ -46,7 +46,7 @@ Requisitos: Docker Compose v2, [`uv`](https://docs.astral.sh/uv/), [`just`](http
 git clone https://github.com/Bappoz/inflatrack.git && cd inflatrack
 cp .env.example .env    # preencha ALPHAVANTAGE_API_KEY, METABASE_* e, se for publicar no site, SUPABASE_DB_URL
 uv sync --all-groups    # instala dependências de dados, dev e docs
-just up                 # sobe o Postgres 16 e aplica migrations/0001..0007 na primeira subida
+just up                 # sobe o Postgres 16 e aplica migrations/0001..0008 na primeira subida
 ```
 
 > Em um volume do Postgres criado anteriormente, aplique migrations novas com `just migrar <arquivo>.sql`. O `justfile` é a fonte canônica dos comandos (`just --list`).

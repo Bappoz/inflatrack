@@ -86,3 +86,58 @@ def test_lojista_le_o_clima_que_e_dado_publico(pg, tabela: str) -> None:
     pg.execute(f"select count(*) from serie.{tabela}")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         pg.execute(f"delete from serie.{tabela} where false")
+
+
+def test_lojista_le_camada_semantica_publica_mas_nao_escreve(pg) -> None:
+    """`serie.sem_metricas_inflacao` (migration 0008) é pública: lojista lê e não escreve."""
+    if pg.execute("select to_regclass('serie.sem_metricas_inflacao')").fetchone()[0] is None:
+        pytest.skip("banco sem a migration 0008")
+    pg.execute("set local role lojista_app")
+
+    pg.execute("select count(*) from serie.sem_metricas_inflacao")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        pg.execute("delete from serie.sem_metricas_inflacao where false")
+
+
+def test_rls_isolamento_multi_tenant_em_sem_recomendacao_reajuste(pg) -> None:
+    """RLS (migration 0008): cada lojista vê só as próprias recomendações; sem sessão vê zero."""
+    if pg.execute("select to_regclass('serie.sem_recomendacao_reajuste')").fetchone()[0] is None:
+        pytest.skip("banco sem a migration 0008")
+
+    insert_sql = (
+        "insert into serie.sem_recomendacao_reajuste ("
+        "id_lojista, hash_estabelecimento, id_produto, nome_produto, codigo_subitem_ipca, "
+        "nome_subitem_ipca, codigo_localidade, nome_localidade, uf, mes_referencia, "
+        "mes_ipca_referencia, origem_ipca, preco_brl, custo_brl, margem_pct, "
+        "variacao_preco_12m_pct, ipca_acum_12m_pct, defasagem_12m_pct, reajuste_minimo_pct, "
+        "preco_sugerido_brl, faixa_urgencia"
+        ") values ("
+        "%s, %s, %s, %s, '1101002', 'Arroz', 3501, 'São Paulo', 'SP', date '2026-09-01', "
+        "date '2026-09-01', 'local', 20.00, 14.00, 30.0000, 0.0000, 6.0000, 6.0000, 6.0000, "
+        "21.20, 'critico')"
+    )
+    pg.execute(insert_sql, (9001, "hash_loja_9001", 900101, "Arroz Loja A"))
+    pg.execute(insert_sql, (9002, "hash_loja_9002", 900201, "Arroz Loja B"))
+
+    pg.execute("set local role lojista_app")
+
+    # Sem app.id_lojista definido, o lojista não enxerga nenhuma linha.
+    assert pg.execute("select id_lojista from serie.sem_recomendacao_reajuste").fetchall() == []
+
+    # Com app.id_lojista = 9001, enxerga apenas a Loja A.
+    pg.execute("select set_config('app.id_lojista', '9001', true)")
+    linhas_a = pg.execute(
+        "select id_lojista, nome_produto from serie.sem_recomendacao_reajuste"
+    ).fetchall()
+    assert linhas_a == [(9001, "Arroz Loja A")]
+
+    # Com app.id_lojista = 9002, enxerga apenas a Loja B.
+    pg.execute("select set_config('app.id_lojista', '9002', true)")
+    linhas_b = pg.execute(
+        "select id_lojista, nome_produto from serie.sem_recomendacao_reajuste"
+    ).fetchall()
+    assert linhas_b == [(9002, "Arroz Loja B")]
+
+    # Mesmo na própria linha, lojista_app não pode escrever nem apagar.
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        pg.execute("delete from serie.sem_recomendacao_reajuste where id_lojista = 9002")

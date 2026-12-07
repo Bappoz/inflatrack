@@ -44,9 +44,9 @@ As peças da plataforma, na ordem em que o dado as atravessa — da coleta nas o
 | Aspecto | Detalhe |
 |---|---|
 | Versão / Adapter | `dbt-core` + `dbt-duckdb` (`dbt_project.yml` e `profiles.yml` na raiz) |
-| Modelos | 12 `staging/` (`silver`), 9 `intermediate/` (`silver`, incluindo `int_clima__spi_mensal.py`), 12 `marts/` (`gold`), 1 `predicao/` (`gold.fct_previsao_subitem.py`); `semantic/` ainda vazia |
+| Modelos | 12 `staging/` (`silver`), 9 `intermediate/` (`silver`, incluindo `int_clima__spi_mensal.py`), 12 `marts/` (`gold`), 2 `semantic/` (`gold.sem_metricas_inflacao`, `gold.sem_recomendacao_reajuste`), 1 `predicao/` (`gold.fct_previsao_subitem.py`) |
 | Seeds e Macros | 7 CSVs em `dbt/seeds/`; 2 macros em `dbt/macros/` (`gerar_schema_name.sql`, `colunas_clima_mensal.sql`) |
-| Testes | 30 testes singulares em `dbt/tests/` + testes de schema e integridade em `_*__models.yml` |
+| Testes | 32 testes singulares em `dbt/tests/` + testes de schema e integridade em `_*__models.yml` |
 | Status | **Em uso** (`just dbt`, `just dbt-test` e `dagster-dbt`) |
 
 ## DuckDB
@@ -61,17 +61,17 @@ As peças da plataforma, na ordem em que o dado as atravessa — da coleta nas o
 | Inspeção local | `just duckdb-ui` (`scripts/duckdb_ui.py`, somente leitura em `http://localhost:4213`) |
 | Status | **Em uso** |
 
-## PostgreSQL local (`migrations/0001..0007`)
+## PostgreSQL local (`migrations/0001..0008`)
 
 **Papel:** banco relacional transacional, base de preços de atacadista e vitrine de leitura do Metabase.
 
 | Aspecto | Detalhe |
 |---|---|
 | Versão / Deploy | PostgreSQL 16.4 (`docker-compose.yml`, limite 2 GB, `wal_level=logical`) |
-| Schemas | `public` (referência IPCA + OLTP do lojista), `serie` (cópia `UNLOGGED` da Gold para o Metabase) e `atacado` (preços de atacadista — [ADR 0004](../adr/0004-preco-produto-so-relacional.md)) |
+| Schemas | `public` (referência IPCA + OLTP do lojista), `serie` (cópia `UNLOGGED` da Gold e da camada semântica, com RLS em `serie.sem_recomendacao_reajuste`) e `atacado` (preços de atacadista — [ADR 0004](../adr/0004-preco-produto-so-relacional.md)) |
 | Importador atacado | `src/inflatrack/atacado/importar_tabela.py` (`just atacado-importar` / `atacado_job`) |
 | UI local | Adminer (`just db-ui`, `http://localhost:8080`, perfil `tools`) |
-| Status | **Em uso** (RLS por lojista no Postgres local pendente) |
+| Status | **Em uso** (RLS ativo em `serie.sem_recomendacao_reajuste` via migration `0008`) |
 
 ### Quando usar DuckDB vs PostgreSQL
 

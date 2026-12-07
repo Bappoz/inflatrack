@@ -24,7 +24,7 @@ flowchart LR
 
     subgraph SilverGold["2. Camadas Silver e Gold (dbt-duckdb)"]
         DuckSilver[("DuckDB\nschema silver.*\n12 stg_* + 9 int_* mensais")]
-        DuckGold[("DuckDB\nschema gold.*\n4 dim_* + 9 fct_*")]
+        DuckGold[("DuckDB\nschema gold.*\n4 dim_* + 9 fct_* + 2 sem_*")]
     end
 
     subgraph Consumo["3. Consumo, Predição e Publicação"]
@@ -110,6 +110,8 @@ Todas as tabelas Delta preservam as 4 colunas de rastreabilidade (`_id_resposta`
 | `fct_enso_mensal` | Fato | 1 linha por mês (índice RONI global) | Sim | Metabase, Modelo Preditivo |
 | `fct_pib_internacional_anual` | Fato | 1 linha por país (CHN, USA, RUS, BRA) × ano | Não (uso analítico interno) | Análises externas |
 | `fct_previsao_subitem` | Fato preditiva (dbt Python) | 1 linha por praça do IPCA × subitem (mês seguinte ao último divulgado) | Não (publicada direto no Supabase) | `publicar_site.py`, Site (`/reajuste`, `/previsoes/destaques`), Felícia |
+| `sem_metricas_inflacao` | Camada Semântica (P1–P4) | 1 linha por índice × categoria (`geral`/`grupo`) × localidade × mês | Sim (`migrations/0008`) | Metabase, `lojista_app`, auditoria de métricas oficiais |
+| `sem_recomendacao_reajuste` | Camada Semântica (P5) | 1 linha por produto do lojista × mês (com preço sugerido e urgência) | Sim (`migrations/0008`, com RLS por `id_lojista`) | Metabase, `lojista_app` (isolado por `app.id_lojista`) |
 
 ### 2.5 Publicação Web e Autenticação (Supabase Postgres)
 

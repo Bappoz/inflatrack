@@ -55,6 +55,8 @@ TABELAS: tuple[str, ...] = (
     "fct_clima_mensal",
     "fct_clima_polo_mensal",
     "fct_enso_mensal",
+    "sem_metricas_inflacao",
+    "sem_recomendacao_reajuste",
 )
 
 
