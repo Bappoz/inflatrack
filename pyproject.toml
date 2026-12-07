@@ -50,6 +50,9 @@ module_name = "orchestration.definitions"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+# Isola a suíte do pipeline/orquestração (`tests/`): os testes de `web/backend/tests/` usam
+# `web/backend/requirements.txt` (FastAPI) e rodam via `just test-web` ou `just check-all`.
+testpaths = ["tests"]
 # A pirâmide pede o mesmo nome em níveis diferentes (tests/unit/test_ipca.py e
 # tests/integration/test_ipca.py); o modo padrão do pytest recusa dois módulos homônimos.
 addopts = "--import-mode=importlib"

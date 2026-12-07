@@ -15,7 +15,7 @@ Desde a Entrega 3, ambas seguem integralmente o pipeline Medallion no arquivo ú
     Cotação de referência e taxa de juros oficiais, ambas agregados nacionais. Nenhuma pessoa é identificável.
 
 !!! note "Relação com o ADR 0003 (calendário civil)"
-    Na Entrega 1, os carregadores legados (`ingest_dolar.py` e `ingest_selic.py`, hoje removidos) geravam as tabelas `dolar_cotacao` e `selic_taxa` com calendário civil preenchido via `ffill()` e coluna `observado`. Na trilha atual (E3/E4), a Bronze guarda apenas os dias úteis publicados e a Silver agrega diretamente para o grão mensal, contando `dias_uteis_dolar` e `dias_uteis_selic` — ver [ADR 0003](../adr/0003-bcb-macro.md#estado-de-implementacao).
+    Na Entrega 1, os carregadores legados (`ingest_dolar.py` e `ingest_selic.py`, hoje removidos) geravam as tabelas `dolar_cotacao` e `selic_taxa` com calendário civil preenchido via `ffill()` e coluna `observado`. Na trilha atual (E3/E4), a Bronze guarda apenas os dias úteis publicados e a Silver agrega diretamente para o grão mensal, contando `dias_uteis_dolar` e `dias_uteis_selic` — ver [ADR 0003](../adr/0003-bcb-macro.md#decisao).
 
 ## Modelo Conceitual
 
